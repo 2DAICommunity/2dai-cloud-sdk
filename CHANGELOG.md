@@ -1,5 +1,68 @@
 # Changelog
 
+## 3.6.0 (2026-12-02)
+
+TIXI chats and AI Pro Studio by API key, and the default API address moves to `https://api.2dai.io`. Additive: every
+existing method and field is unchanged. The chats and Studio namespaces need a server with the `/v1/chats` and
+`/v1/studio` routes.
+
+- **Two new opt-in scopes**, `chats` and `studio` (`Scope` gains `'chats' | 'studio'`), never in a key's defaults and
+  each used with a verb. Scopes are fixed at mint: a key needs to be minted with them.
+- **`client.chats`** (`chats` + `read` / `manage`): `list` (search in titles and summaries, folder, favourite, mode,
+  trash, `excludeNsfw`), `get` (a page of messages with `before` / `from`, `maxChars`, references, draft; results'
+  `downloadUrl` made absolute), `update` (title, favourite), `move`, `trash`, `restore`, `delete` (from the trash
+  only), `restoreMany`, `purge`, `emptyTrash`, and `chats.folders`. Nothing writes a message, creates or branches a
+  chat, or changes its mode / NSFW setting; a read writes nothing.
+- **`client.studio`** (`studio` + `read` / `manage` / `generate`): `workflows` (list, get = a readable summary, never
+  the raw graph; update title / favourite / lock, move, trash, restore, delete, batch, emptyTrash), `runs` (free
+  `quote`, `run` with `inputs`, `force`, `revision`, `maxCostUsd`; `get`, `list`, `waitFor`, `cancel`, `resume`),
+  `tasks` (list, get, create — on by default —, update, delete) and `studio.folders`. Every paid step of a run is
+  charged through the key that started it (a resume by key charges the rest to that key); `maxCostUsd` refuses a run
+  quoted above it and also stops a run mid-way, resumable. Nothing creates, duplicates or edits a workflow graph.
+- `me().studio` (key with the `studio` scope and no policy): Studio open or not, workflows, tasks, live runs, limits.
+- **Typed errors**: `KeyPolicyForbiddenError` (403 `KEY_POLICY_FORBIDDEN`: bot, community and partner keys on chats,
+  Studio and the `finance` routes), `RunInProgressError` (`runId`), `CostAboveMaxError`, `FolderGoneError`,
+  `TurnInProgressError`, `StudioPausedError`, `GraphEditNotAllowedError`, `UnsupportedFieldError`;
+  `SpendLimitError.headroomUsd`, `ScopeError.requiredScopes`, `TimeoutError.runId` (from `studio.runs.waitFor`).
+- README sections « TIXI chats » and « Studio », REST table rows; wiki pages « TIXI chats » and « Studio », Keys &
+  Scopes, Errors, API Reference.
+
+- `baseUrl` defaults to `https://api.2dai.io` (it was `https://dapp.2dai.io:444`). The old address keeps working,
+  and `baseUrl` can still be set to any origin, the old one included. Relative `downloadUrl`s and `cdn.url()` follow
+  `baseUrl`, so they now point at `https://api.2dai.io` too. README, Getting Started, API Reference, REST API and
+  Downloading use the new address.
+- API change now documented: `generate.wallpaper` with an unknown `dimension` is refused before any charge, 400
+  `INVALID_DIMENSION` (a `ValidationError`) with `message` and `allowed`. Accepted ids: `standard`, `photo`,
+  `widescreen`, `ultrawide` (landscape, each with its own price) and `square`, `portraitphoto`, `portraitstandard`,
+  `portraitwidescreen`, `phonefullscreen` (at the `standard` price). JSDoc of `WallpaperParams.dimension` and
+  `generate.wallpaper` updated.
+- `StatsOverview.storage.conversationBytes` (optional, type only): the size of your TIXI conversations, counted in
+  `usedBytes`. The server already sent it.
+- Server side: the SDK is called from your backend. Browser calls work only from 2DAI's own origins; in your own web
+  app use your backend or a same-origin proxy that forwards `Authorization`, and never ship the key to the browser.
+  README, Home, Getting Started, Troubleshooting, Uploads and Downloading say so.
+- Idempotency: the SDK sends no token. The server de-duplicates an identical submit within ~5 s by itself (409
+  `IDEMPOTENT_RETRY`); pass your own hex `clientToken` to set the window (Getting Started was wrong).
+- `viewUrl` is MCP only: the README and Generating now say to show the creation (`creations.get(id)`, or the 2DAI
+  cloud drive) instead.
+- REST reference: `GET /v1/artistic-styles` and `POST /v1/generate/artistic-style` documented; `aspectRatio` on
+  `POST /v1/generate/image`; the `bot` source and the `2dai-telegram-bot` User-Agent token (`api` rows show in the
+  SDK collection too); `ACCOUNT_UNAVAILABLE` spelled out; `503 AUTH_UNAVAILABLE` and the empty-body 429 (IP throttle)
+  on any endpoint; upload tiers and size caps (Explorer 10 MB · Holder 25 MB · Believer / Supporter 50 MB · Founder
+  100 MB, MP4 / M4V from Holder); `conversationBytes`; `?watermark=1`; style-transfer and Artist Painter from Explorer.
+  The README REST table adds `generate/similar`, `creations/:id/clone`, the artistic-style routes and the NSFW /
+  score routes.
+- `CdnTransform.watermark` documented (API Reference, Downloading).
+- `inProgress` is not a server status: dropped from the docs' status lists, kept in `QueueStatus` for compatibility.
+- Errors: `TIER_DOWNGRADED` text matches the server; `ENGINE_RETIRED`, `ARTISTIC_STYLE_*`,
+  `WALLPAPER_PRIMARY_MISSING`, `NO_IMAGE_OUTPUT` / `NO_VIDEO_OUTPUT`, `VISION_UNAVAILABLE`, `ADMIN_CANCELLED` listed;
+  missing imports added to the snippets. Troubleshooting lists `NO_INPUT`, `INVALID_TRANSFORM`,
+  `RANDOM_NOT_SUPPORTED`.
+- Smaller fixes: the Recipes create their output folders (`mkdir … { recursive: true }`); a relative `downloadUrl` is
+  fetched from `https://api.2dai.io` + `downloadUrl` (not under `/v1`); `'face ref'` wording gone; `integration`
+  lists `'telegram'`; `artisticStyles.list` under the `read` scope; a key's secret and scopes are fixed at creation
+  (only its label and spend cap change); `source` lists `bot` (and the import-only `legacy` / `gen6`).
+
 ## 3.5.0 (2026-11-17)
 
 Links and refusal fields. Additive: nothing removed, every existing field unchanged.

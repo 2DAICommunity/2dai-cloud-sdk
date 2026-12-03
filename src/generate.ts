@@ -33,7 +33,8 @@ export interface GenerateNamespace {
   artisticStyle(params: ArtisticStyleParams, opts?: SubmitOptions & { wait?: true }): Promise<GenerationResult>;
   artisticStyle(params: ArtisticStyleParams, opts: SubmitOptions & { wait: false }): Promise<QueueTicket>;
   /** Wallpaper-resize: expand a stored creation into a target `dimension`
-   *  (which drives pricing; unknown values are rejected fail-closed).
+   *  (which drives pricing). An unknown id is refused before any charge:
+   *  400 `INVALID_DIMENSION`, with `message` and `allowed` (the accepted ids).
    *  Quality is forced to Ultra server-side, same as the studio's tool. */
   wallpaper(params: WallpaperParams, opts?: SubmitOptions & { wait?: true }): Promise<GenerationResult>;
   wallpaper(params: WallpaperParams, opts: SubmitOptions & { wait: false }): Promise<QueueTicket>;

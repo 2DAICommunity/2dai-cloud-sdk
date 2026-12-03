@@ -1,7 +1,7 @@
 // The 2DAI client — the single entry point. Construct it with an API key from
 // the dashboard (Integrations → API keys), then reach the API through the
 // `generate`, `creations`, `folders`, `artisticStyles`, `uploads`, `queue`, `cdn`, `stats`,
-// and `finance` namespaces.
+// `finance`, `chats` and `studio` namespaces.
 //
 // About the stack — every call here hits 2DAI's own image and video models, running
 // on 2DAI's own **private cloud** network. `me().modelChannels` / `me().modelLabels`
@@ -22,6 +22,8 @@ import { createQueue, type QueueNamespace } from './queue';
 import { createCdn, type CdnNamespace, type DownloadOptions } from './cdn';
 import { createStats, type StatsNamespace } from './stats';
 import { createFinance, type FinanceNamespace } from './finance';
+import { createChats, type ChatsNamespace } from './chats';
+import { createStudio, type StudioNamespace } from './studio';
 import type { Account, CdnRef, ClientOptions } from './types';
 
 export class Client {
@@ -44,6 +46,12 @@ export class Client {
   /** Read-only money data — needs the opt-in `finance` scope (except
    *  `tiers` / `tokenPrice`, which only need `read`). */
   readonly finance: FinanceNamespace;
+  /** Read and organise your TIXI chats — needs the opt-in `chats` scope (with `read` / `manage`). Never writes a
+   *  message. */
+  readonly chats: ChatsNamespace;
+  /** Look at, organise, run and schedule your Studio workflows — needs the opt-in `studio` scope (with `read` /
+   *  `manage` / `generate`). Never edits a workflow graph. */
+  readonly studio: StudioNamespace;
 
   private readonly http: Http;
 
@@ -58,6 +66,8 @@ export class Client {
     this.cdn = createCdn(this.http);
     this.stats = createStats(this.http);
     this.finance = createFinance(this.http);
+    this.chats = createChats(this.http);
+    this.studio = createStudio(this.http);
   }
 
   /** The API origin this client talks to. */

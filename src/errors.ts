@@ -81,6 +81,22 @@ export class ApiError extends Error {
         return new KeyPolicyQualityError(code, httpStatus, msg, b);
       case 'KEY_POLICY_DURATION':
         return new KeyPolicyDurationError(code, httpStatus, msg, b);
+      case 'KEY_POLICY_FORBIDDEN':
+        return new KeyPolicyForbiddenError(code, httpStatus, msg, b);
+      case 'RUN_IN_PROGRESS':
+        return new RunInProgressError(code, httpStatus, msg, b);
+      case 'COST_ABOVE_MAX':
+        return new CostAboveMaxError(code, httpStatus, msg, b);
+      case 'FOLDER_GONE':
+        return new FolderGoneError(code, httpStatus, msg, b);
+      case 'TURN_IN_PROGRESS':
+        return new TurnInProgressError(code, httpStatus, msg, b);
+      case 'STUDIO_PAUSED':
+        return new StudioPausedError(code, httpStatus, msg, b);
+      case 'GRAPH_EDIT_NOT_ALLOWED':
+        return new GraphEditNotAllowedError(code, httpStatus, msg, b);
+      case 'UNSUPPORTED_FIELD':
+        return new UnsupportedFieldError(code, httpStatus, msg, b);
     }
     // Every moderation refusal carries the Terms link, whatever its code.
     if (typeof b.termsUrl === 'string' && b.termsUrl.trim()) return new NsfwRejectedError(code, httpStatus, msg, b);
@@ -103,7 +119,14 @@ export class AuthError extends ApiError {}
 
 /** The key lacks the scope the endpoint needs — `MISSING_SCOPE`. */
 export class ScopeError extends ApiError {
+  /** The first scope the key lacks. */
   get requiredScope(): string | undefined { return this.details.requiredScope as string | undefined; }
+  /** Every scope the route needs, e.g. `['chats', 'manage']` (servers that send it). */
+  get requiredScopes(): string[] | undefined {
+    const r = this.details.requiredScopes;
+    return Array.isArray(r) ? r.filter((v): v is string => typeof v === 'string') : undefined;
+  }
+  /** The scopes the key has. Scopes are fixed when a key is minted: a missing one means a new key. */
   get scopes(): string[] | undefined { return this.details.scopes as string[] | undefined; }
 }
 
@@ -120,6 +143,8 @@ export class SpendLimitError extends ApiError {
   get costUsd(): number | undefined { return this.details.costUsd as number | undefined; }
   get spentUsd(): number | undefined { return this.details.spentUsd as number | undefined; }
   get spendLimitUsd(): number | undefined { return this.details.spendLimitUsd as number | undefined; }
+  /** What the key may still spend (a Studio run refused before it starts). */
+  get headroomUsd(): number | undefined { return this.details.headroomUsd as number | undefined; }
 }
 
 /** The tier gates this tool/quality/duration — `*_NOT_ALLOWED_FOR_TIER`, `INSUFFICIENT_TIER`. The server names the
@@ -252,11 +277,68 @@ export class GenerationFailedError extends ApiError {
   get errorMessage(): string | undefined { return this.details.errorMessage as string | undefined; }
 }
 
-/** The client-side `waitFor` deadline elapsed before the queue reached a terminal state. */
-export class TimeoutError extends ApiError {
-  constructor(message: string, queueId?: string) {
-    super('CLIENT_TIMEOUT', 0, message, { queueId });
+/** 403 `KEY_POLICY_FORBIDDEN` — a bot, community or partner key (a key with a policy) cannot reach TIXI chats,
+ *  Studio or the `finance` routes. Use a personal key. */
+export class KeyPolicyForbiddenError extends ApiError {}
+
+/** 409 `RUN_IN_PROGRESS` — the workflow already has a live run: follow `runId` (`studio.runs.waitFor`). Nothing was
+ *  charged. */
+export class RunInProgressError extends ApiError {
+  get runId(): string | undefined {
+    const r = this.details.runId;
+    return typeof r === 'string' && r ? r : undefined;
   }
+}
+
+/** 409 `COST_ABOVE_MAX` — the quote ceiling (`costUsd`) is above the run's `maxCostUsd`. Nothing was charged. */
+export class CostAboveMaxError extends ApiError {
+  get costUsd(): number | undefined { return this.details.costUsd as number | undefined; }
+  get maxCostUsd(): number | undefined { return this.details.maxCostUsd as number | undefined; }
+}
+
+/** 409 `FOLDER_GONE` — a Save box files into a deleted collection (or a task watches one). Fixed in the Studio editor
+ *  (or, through a Folder box, by `inputs`); the API never edits a workflow. Nothing was charged. */
+export class FolderGoneError extends ApiError {
+  get boxId(): string | undefined { return this.details.boxId as string | undefined; }
+  get boxIds(): string[] | undefined {
+    const b = this.details.boxIds;
+    return Array.isArray(b) ? b.filter((v): v is string => typeof v === 'string') : undefined;
+  }
+}
+
+/** 409 `TURN_IN_PROGRESS` — TIXI is writing a reply in this chat; trash or delete it once the reply is done. */
+export class TurnInProgressError extends ApiError {}
+
+/** 503 `STUDIO_PAUSED` — Studio is switched off for a while (maintenance). Nothing was charged; try again later. */
+export class StudioPausedError extends ApiError {
+  get reason(): string | undefined { return this.details.reason as string | undefined; }
+}
+
+/** 400 `GRAPH_EDIT_NOT_ALLOWED` — the body carried a graph key (`graph`, `nodes`, `links`, … on a workflow PATCH, a
+ *  quote, a run or a resume; also `revision` on a task). Workflows are edited only in the Studio editor; nothing was
+ *  written. */
+export class GraphEditNotAllowedError extends ValidationError {
+  /** The refused key, when the server names it. */
+  get field(): string | undefined { return this.details.field as string | undefined; }
+}
+
+/** 400 `UNSUPPORTED_FIELD` — the body holds a field the API never changes (a chat's `mode`, `nsfw`, `autoLaunch`,
+ *  `pinned`). Nothing was written. */
+export class UnsupportedFieldError extends ValidationError {
+  get fields(): string[] | undefined {
+    const f = this.details.fields;
+    return Array.isArray(f) ? f.filter((v): v is string => typeof v === 'string') : undefined;
+  }
+}
+
+/** A client-side `waitFor` deadline elapsed before the job reached a terminal state (`queueId` for a generation,
+ *  `runId` for a Studio run). The job keeps running. */
+export class TimeoutError extends ApiError {
+  constructor(message: string, queueId?: string, extra?: ApiErrorBody) {
+    super('CLIENT_TIMEOUT', 0, message, { queueId, ...(extra ?? {}) });
+  }
+  /** The Studio run that was still going (`studio.runs.waitFor`). */
+  get runId(): string | undefined { return this.details.runId as string | undefined; }
 }
 
 function messageForCode(code: string, status: number): string {
@@ -281,6 +363,20 @@ function messageForCode(code: string, status: number): string {
     MEMORY_BUSY: 'The file store is busy. Retry after the Retry-After delay (about 30 s).',
     INVALID_LIKE_FILTER: "likeFilter must be 'liked' or 'unliked'.",
     INVALID_MEDIA_KIND: "mediaKind must be 'image', 'video' or 'audio'.",
+    KEY_POLICY_FORBIDDEN: 'Bot, community and partner keys cannot reach TIXI chats, Studio or wallet data. Use a personal API key.',
+    RUN_IN_PROGRESS: 'This workflow already has a live run (see runId). Nothing was charged.',
+    COST_ABOVE_MAX: 'The run would cost more than maxCostUsd. Nothing was charged.',
+    FOLDER_GONE: 'A collection this workflow uses was deleted. Pick another one in the Studio editor. Nothing was charged.',
+    TURN_IN_PROGRESS: 'TIXI is writing a reply in this chat. Try again when it is done.',
+    STUDIO_PAUSED: 'Studio is paused for a short while. Nothing was charged; try again later.',
+    GRAPH_EDIT_NOT_ALLOWED: 'Workflows are edited only in the Studio editor. Nothing was written.',
+    UNSUPPORTED_FIELD: 'The API never changes this field. Nothing was written.',
+    ASSISTANT_DISABLED: 'TIXI is switched off on the server right now. Try again later.',
+    CHAT_NOT_FOUND: 'No such chat on this account.',
+    WORKFLOW_NOT_FOUND: 'No such workflow on this account.',
+    RUN_NOT_FOUND: 'No such Studio run on this account.',
+    SCHEDULE_NOT_FOUND: 'No such Studio task on this account.',
+    NOT_IN_TRASH: 'Only an item in the trash can be deleted for good. Trash it first.',
   };
   return table[code] || `Request failed (${code}, HTTP ${status}).`;
 }

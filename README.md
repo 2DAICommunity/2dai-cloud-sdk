@@ -4,8 +4,8 @@
 
 Typed JavaScript/TypeScript client for the [2DAI](https://2dai.io) generation API.
 Generate images and video, upload references, browse and organise your cloud
-drive, and download results — all with an API key. Node 18+ and modern browsers.
-Zero runtime dependencies.
+drive, and download results — all with an API key. Node 18+, server side (call it
+from your backend, never from a browser). Zero runtime dependencies.
 
 Not on JavaScript? The same platform is a plain REST API — jump to
 [Use the REST API](#not-on-javascript-use-the-rest-api).
@@ -37,8 +37,8 @@ engine behind each channel (today **Gen8.1**), and every rule of a channel follo
 
 Sign in at [2dai.io](https://2dai.io) (any active account works — no plan
 required), then in the dashboard open **Integrations → API keys → + New key**.
-Keys look like `2dai_sk_…`, carry scopes (`read`, `generate`, …), and can have
-an optional spend cap. The secret is shown once — store it somewhere safe. API
+Keys look like `2dai_sk_…`, carry scopes (`read`, `generate`, `manage`, `publish`, and the opt-in `finance`,
+`chats`, `studio`), and can have an optional spend cap. The secret is shown once — store it somewhere safe. API
 generations spend your account credit exactly like the studio. Full walkthrough:
 [Getting Started](https://github.com/2DAICommunity/2dai-cloud-sdk/wiki/Getting-Started).
 
@@ -169,7 +169,7 @@ same moderation pass as the studio runs server-side.
 
 ```ts
 const up = await client.uploads.image({ path: './portrait.jpg' });      // Node
-const up2 = await client.uploads.image({ data: fileBlob });             // Browser
+const up2 = await client.uploads.image({ data: fileBlob });             // a Blob / bytes your backend holds
 await client.generate.imageWithRefs({ tool: 'character-ref', prompt: 'in a suit', refCreationIds: [up.creationId] });
 
 // An MP3 (5 min max, from Explorer, like video) as a clip's audio reference — see generate.video above.
@@ -195,8 +195,8 @@ Accepts a CDN id, a `Creation`, a `QueueState`, or a generation result.
 ```ts
 await client.cdn.download(gen, { savePath: './out' });   // Node → './out.jpg' (ext inferred)
 const asset = await client.cdn.fetch(gen);               // { bytes, contentType, ext }
-const blob = await client.cdn.toBlob(gen);               // Browser
-const dataUrl = await client.cdn.toDataUrl(gen);         // <img src={dataUrl} />
+const blob = await client.cdn.toBlob(gen);               // a Blob
+const dataUrl = await client.cdn.toDataUrl(gen);         // a data: URL your backend can hand to its page
 
 // The CDN can resize before it sends: `maxSide` scales the longest edge and
 // keeps the aspect ratio, so one call covers portrait and landscape.
@@ -312,6 +312,65 @@ const price = await client.finance.tokenPrice();  // cached $2DAI quote — only
 
 Depth: [Stats & Wallet](https://github.com/2DAICommunity/2dai-cloud-sdk/wiki/Stats-and-Wallet).
 
+## TIXI chats (read and organise)
+
+`client.chats` lists, searches, reads and organises your conversations with TIXI, the 2DAI assistant. It needs a key
+minted **with the opt-in `chats` scope** — with `read` to list and read, with `manage` to organise. Nothing here
+writes a message, creates or branches a chat, or changes its mode / NSFW setting, and a read writes nothing (the chat
+stays « unseen » on the web).
+
+```ts
+const page = await client.chats.list({ search: 'fox', excludeNsfw: true });
+const t = await client.chats.get(page.chats[0].chatId, { maxChars: 1000 }); // latest messages, oldest first
+for (const m of t.messages) console.log(m.index, m.role, m.text ?? m.reply, m.card?.results?.map((r) => r.creationId));
+if (t.hasMore) await client.chats.get(t.chat.chatId, { before: t.nextBefore! });  // older page
+
+await client.chats.update(t.chat.chatId, { title: 'Neon fox', favorite: true });
+const f = await client.chats.folders.create({ title: 'Clients', color: 'teal' });
+await client.chats.move(t.chat.chatId, f.chatFolderId);        // 'none' / null = out of the folder
+await client.chats.trash(t.chat.chatId);                       // 409 TURN_IN_PROGRESS while TIXI is replying
+await client.chats.delete(t.chat.chatId);                      // for good, from the trash only
+```
+
+Also `restore`, `restoreMany`, `purge({ chatIds?, olderThanDays? })`, `emptyTrash`, and `folders.list / update /
+reorder / delete`. Depth: [TIXI chats](https://github.com/2DAICommunity/2dai-cloud-sdk/wiki/TIXI-Chats).
+
+## Studio (workflows, runs, tasks)
+
+`client.studio` looks at, organises, runs and schedules your existing AI Pro Studio workflows. It needs a key minted
+**with the opt-in `studio` scope** — with `read` to look and quote, `manage` to organise, `generate` to run and to
+turn tasks on (that spends). Nothing here creates, duplicates or edits a workflow graph, and the raw graph is never
+sent: `workflows.get` returns a readable summary (boxes, input boxes, issues, task, recent runs).
+
+```ts
+const { workflows } = await client.studio.workflows.list({ sort: 'last-run' });
+const wf = await client.studio.workflows.get(workflows[0].workflowId);
+const inputs = { [wf.inputs[0].boxId]: { text: 'a neon fox' } };   // this run only, never saved
+
+const quote = await client.studio.runs.quote(wf.workflow.workflowId, { inputs });   // free
+console.log(quote.totalUsd, quote.upTo, quote.errors);
+
+const run = await client.studio.runs.run(wf.workflow.workflowId, { inputs, maxCostUsd: 1 });
+const done = await client.studio.runs.waitFor(run.runId);    // any end status; inspect done.status
+console.log(done.status, done.netCostUsd, done.outputs.map((o) => o.creationId));
+
+await client.studio.tasks.create({ workflowId: wf.workflow.workflowId, trigger: { kind: 'daily', time: '09:00', timeZone: 'Europe/Paris' } });
+```
+
+- Every paid step of a run is charged **through the key** that started it: its spend cap, its Usage. One live run
+  per workflow: a second one throws `RunInProgressError` with the live `runId`, uncharged. `maxCostUsd` refuses a
+  run whose quote is above it (`CostAboveMaxError`), and during the run a paid step that would pass it is not charged:
+  the run stops, resumable (a resume's own `maxCostUsd` counts from the resume).
+- A task is **on by default**, like on the web, and spends on its own schedule within its daily cap — not the key's.
+- `FolderGoneError`: a box files into a deleted Cloud collection; it is fixed in the Studio editor.
+
+Also `workflows.update / move / trash / restore / delete / batch / emptyTrash`, `runs.get / list / cancel / resume`,
+`tasks.list / get / update / delete` and `folders`. Depth:
+[Studio](https://github.com/2DAICommunity/2dai-cloud-sdk/wiki/Studio).
+
+Bot, community and partner keys (keys with a policy) are refused on chats, Studio and the `finance` routes
+(`KeyPolicyForbiddenError`, 403 `KEY_POLICY_FORBIDDEN`).
+
 ## Error handling
 
 Every failure throws a typed error you can branch on:
@@ -335,7 +394,11 @@ Other errors: `AuthError`, `ScopeError`, `TierError`, `QueueLimitError`,
 `allowed` lists the lengths of the channel), `NotFoundError`, `GenerationFailedError`,
 `TimeoutError`, `GenerationPausedError` (503 `GENERATION_PAUSED`, a short maintenance: retry later),
 `KeyPolicyQualityError` / `KeyPolicyDurationError` (403, the key's own caps: `maxQuality` and `kind`,
-`maxVideoDurationSec`). All extend `ApiError` (`.code`, `.httpStatus`, `.details`).
+`maxVideoDurationSec`), `KeyPolicyForbiddenError` (403, a bot / community / partner key on chats, Studio or
+`finance`), and for chats and Studio `RunInProgressError` (`runId`), `CostAboveMaxError` (`costUsd`, `maxCostUsd`),
+`FolderGoneError` (`boxId`, `boxIds`), `TurnInProgressError`, `StudioPausedError` (503),
+`GraphEditNotAllowedError` / `UnsupportedFieldError` (400, nothing written). All extend `ApiError` (`.code`,
+`.httpStatus`, `.details`). A `ScopeError` names every scope the route needs in `requiredScopes`.
 A `GenerationFailedError` (and a failed `QueueState`) also carries `errorCode` to
 branch on (`CAPACITY_FULL`, `EXPIRED`, `GENERATION_TIMEOUT`, …) and `errorMessage`,
 a readable sentence you can show as is.
@@ -354,9 +417,9 @@ when the error is not a refusal); `blockedCreationIds` lists the refused referen
 A **content-rated** result is not an error: a creation with `nsfwFlagged: true`
 (`nsfwRate` 0.8 or 0.99) completed and was charged, but it stays masked in the
 owner's drive, is left out of public feeds and cannot be published
-(`NSFW_NOT_PUBLISHABLE`). Hand your user the `viewUrl` to review it rather than
-retrying. Only `NSFW_MAX_EXCEEDED` (platform ceiling) discards the output — nothing is
-charged, reword the prompt. Details: [Content rating](https://github.com/2DAICommunity/2dai-cloud-sdk/wiki/Generating#content-rating).
+(`NSFW_NOT_PUBLISHABLE`). Show the creation to your user (`creations.get(id)`, or the
+2DAI cloud drive) rather than retrying. Only `NSFW_MAX_EXCEEDED` (platform ceiling)
+discards the output — nothing is charged, reword the prompt. Details: [Content rating](https://github.com/2DAICommunity/2dai-cloud-sdk/wiki/Generating#content-rating).
 
 ## The 2DAI stack
 
@@ -377,18 +440,20 @@ model access. Depth:
 ## Not on JavaScript? Use the REST API
 
 Everything below is plain HTTP — the SDK is a convenience layer, not a gate.
-Base URL `https://dapp.2dai.io:444/v1`, bearer auth, JSON in and out.
+Base URL `https://api.2dai.io/v1` (the old `https://dapp.2dai.io:444/v1` keeps working), bearer auth, JSON in and
+out.
 Generation is asynchronous: submit, then poll.
 
 ```bash
 # 1 · submit → returns a queueId
-curl -X POST https://dapp.2dai.io:444/v1/generate/image \
+curl -X POST https://api.2dai.io/v1/generate/image \
   -H "Authorization: Bearer $TWODAI_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"prompt":"a lighthouse at dusk"}'
 
-# 2 · poll until status is completed, then fetch downloadUrl with the same bearer
-curl https://dapp.2dai.io:444/v1/queue/$QUEUE_ID \
+# 2 · poll until status is completed, then GET https://api.2dai.io + downloadUrl
+#     (not under /v1) with the same bearer
+curl https://api.2dai.io/v1/queue/$QUEUE_ID \
   -H "Authorization: Bearer $TWODAI_API_KEY"
 ```
 
@@ -396,9 +461,12 @@ curl https://dapp.2dai.io:444/v1/queue/$QUEUE_ID \
 |---|---|---|---|
 | GET | `/v1/me` | `read` | Account, credit, key scopes |
 | POST | `/v1/generate/image` | `generate` | Text → image |
-| POST | `/v1/generate/image-with-refs` | `generate` | Face / character ref, style transfer, smart edit |
+| POST | `/v1/generate/image-with-refs` | `generate` | Character ref (face photos lock the face), style transfer, smart edit |
+| GET | `/v1/artistic-styles` | `read` | The curated artistic styles |
+| POST | `/v1/generate/artistic-style` | `generate` | Artist Painter: paint in an artistic style |
 | POST | `/v1/generate/wallpaper` | `generate` | Wallpaper-resize (priced by dimension) |
 | POST | `/v1/generate/video` | `generate` | Still → video |
+| POST | `/v1/generate/similar` | `generate` | Re-run a stored creation |
 | POST | `/v1/uploads` | `generate` | Upload media (multipart) |
 | GET | `/v1/uploads/check-duplicate` | `read` | md5 pre-flight dedup probe |
 | GET | `/v1/queue/:queueId` | `read` | Poll a generation |
@@ -407,6 +475,9 @@ curl https://dapp.2dai.io:444/v1/queue/$QUEUE_ID \
 | GET | `/v1/creations/:id` | `read` | One creation, full detail |
 | GET | `/v1/feed` | `read` | The cross-user public feed |
 | POST | `/v1/creations/:id/move` \| `/trash` \| `/restore` \| `/like` | `manage` | Organise |
+| POST | `/v1/creations/:id/clone` | `manage` | Byte-identical copy (images only) |
+| POST | `/v1/creations/:id/flag-nsfw` | `manage` | Mark a creation NSFW |
+| POST | `/v1/creations/:id/explain-nsfw` \| `/score-face-ref` \| `/score-character-ref` | `generate` | Why it was flagged, reference scores (cached) |
 | POST | `/v1/creations/reorder` \| `/batch` | `manage` | Reorder / bulk actions |
 | DELETE | `/v1/creations/:id` | `manage` | Permanent delete (trash first) |
 | POST | `/v1/creations/:id/publish` \| `/unpublish` | `publish` | Public feed |
@@ -414,6 +485,14 @@ curl https://dapp.2dai.io:444/v1/queue/$QUEUE_ID \
 | GET/POST/PATCH/DELETE | `/v1/folder-groups` | `read` / `manage` | Sidebar folder groups |
 | GET | `/v1/stats/overview` \| `/generations` \| `/top` | `read` | Account analytics |
 | GET | `/v1/wallet*`, `/v1/account/tier` | `finance` | Read-only wallet data |
+| GET | `/v1/chats` \| `/v1/chats/:chatId` | `chats` + `read` | List / read TIXI chats |
+| PATCH/POST/DELETE | `/v1/chats/:chatId` (`/move`, `/trash`, `/restore`), `/v1/chats/trash/*` | `chats` + `manage` | Organise chats, trash, purge |
+| GET/POST/PATCH/DELETE | `/v1/chats/folders`, `/v1/studio/folders` | `chats` / `studio` + `read` / `manage` | Chat and Studio folders |
+| GET | `/v1/studio/workflows` \| `/:workflowId`, `/v1/studio/runs` \| `/:runId`, `/v1/studio/tasks` | `studio` + `read` | Workflows, runs, tasks |
+| POST | `/v1/studio/workflows/:workflowId/quote` | `studio` + `read` | Free quote of a run |
+| POST | `/v1/studio/workflows/:workflowId/run`, `/v1/studio/runs/:runId/cancel` \| `/resume` | `studio` + `generate` | Run, stop, resume |
+| PATCH/POST/DELETE | `/v1/studio/workflows/:workflowId` (`/move`, `/trash`, `/restore`), `/batch`, `/trash/empty` | `studio` + `manage` | Organise workflows |
+| POST/PATCH/DELETE | `/v1/studio/tasks` \| `/:taskId` | `studio` + `generate` / `manage` | Tasks |
 | GET | `/v1/tiers`, `/v1/token/price` | `read` | Tier catalogue, cached token quote |
 | GET | `/cdn/file/:cdnId` | `read` | Download bytes (`?s=512` for a preview) |
 
@@ -425,11 +504,11 @@ the **[REST API reference](https://github.com/2DAICommunity/2dai-cloud-sdk/wiki/
 ```ts
 new Client({
   apiKey: '2dai_sk_…',   // required
-  baseUrl,               // default 'https://dapp.2dai.io:444'
+  baseUrl,               // default 'https://api.2dai.io' (the old 'https://dapp.2dai.io:444' keeps working)
   timeoutMs,             // per-request network timeout, default 60000
   maxRetries,            // idempotent GET retries on 429/5xx, default 2
   fetch,                 // inject a custom fetch
-  integration,           // 'sdk' (default) | 'mcp' — official 2DAI integrations
+  integration,           // 'sdk' (default) | 'mcp' | 'telegram' — official 2DAI integrations
   integrationVersion,    // that integration's own semver, e.g. '1.4.0'
 });
 ```
@@ -437,9 +516,10 @@ new Client({
 `integration` is a closed set rather than a free-form User-Agent, and you should
 leave it alone: the server stamps each creation's `source` from it, and the
 dashboard reads `source` to fill its SDK / MCP collections and label where a row
-came from. `'mcp'` is reserved for the official 2DAI MCP server; anything you
-build reports as `sdk`. `integrationVersion` must be a real `1.2.3`; a malformed
-value is replaced by `0.0.0` rather than omitted, so the token still attributes.
+came from. `'mcp'` is reserved for the official 2DAI MCP server and `'telegram'` for
+the official Telegram bot (its video stops at `high`); anything you build reports as
+`sdk`. `integrationVersion` must be a real `1.2.3`; a malformed value is replaced by
+`0.0.0` rather than omitted, so the token still attributes.
 
 Generation submits are never auto-retried (they may charge); the server itself
 de-duplicates an identical submit within ~5 s (`409 IDEMPOTENT_RETRY`), and a hex

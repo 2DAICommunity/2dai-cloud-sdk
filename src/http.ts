@@ -5,14 +5,16 @@
 import { ApiError } from './errors';
 import type { ClientOptions, Integration } from './types';
 
-const DEFAULT_BASE_URL = 'https://dapp.2dai.io:444';
+/** The API origin when `baseUrl` is not set. The old `https://dapp.2dai.io:444` keeps working; pass it (or any
+ *  origin) as `baseUrl` to pin it. */
+const DEFAULT_BASE_URL = 'https://api.2dai.io';
 /** Must equal `package.json`'s version — the User-Agent is how the server
  *  identifies the client, and a stale value here silently reports the wrong one
  *  (it read 2.0.0 while every 2.0.x shipped). `scripts/check-version.mjs` runs on
  *  `prepublishOnly` and fails the publish if this and `package.json` diverge —
  *  importing package.json instead would leak a JSON module into the dual
  *  ESM/CJS build. */
-export const SDK_VERSION = '3.5.0';
+export const SDK_VERSION = '3.6.0';
 
 /** The exact token each integration announces. Closed on purpose: the server's
  *  `machineSourceFromUserAgent` matches these as whole `name/semver` words to

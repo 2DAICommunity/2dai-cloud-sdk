@@ -2,7 +2,11 @@
 // server payloads, except `outputCdnId` is surfaced as `cdnId` and relative
 // `/cdn/file/...` paths are surfaced as absolute `downloadUrl`s.
 
-export type Scope = 'read' | 'generate' | 'manage' | 'publish' | 'finance';
+/** A key's scopes. `finance`, `chats` and `studio` are opt-in areas, never in a key's defaults, and each works with a
+ *  verb: `chats` + `read` lists and reads TIXI chats, `chats` + `manage` organises them; `studio` + `read` looks at
+ *  workflows, runs and tasks, `studio` + `generate` runs workflows and turns tasks on (it spends), `studio` + `manage`
+ *  organises. Scopes are fixed when a key is minted. */
+export type Scope = 'read' | 'generate' | 'manage' | 'publish' | 'finance' | 'chats' | 'studio';
 
 export interface KeyContext {
   keyId: string;
@@ -86,6 +90,9 @@ export interface Account {
   /** Public 2DAI links, absolute https URLs: the website, the Terms of Use, the privacy policy and every community
    *  network the site lists. Absent on older servers. */
   links?: PlatformLinks;
+  /** Studio for this account: open or not, counts and limits. Only sent to a key with the `studio` scope and no key
+   *  policy. */
+  studio?: StudioAccount;
 }
 
 /** Public 2DAI links, as `GET /v1/me` sends them in `links`. Every URL is absolute (https). */
@@ -184,6 +191,8 @@ export interface QualityPreset {
   recommended: boolean;
 }
 
+/** `'inProgress'` is never sent by the server (a job runs as `'processing'`); it stays in the union so existing
+ *  code that names it keeps compiling. */
 export type QueueStatus =
   | 'pending' | 'pendingCharge' | 'processing' | 'inProgress'
   | 'completed' | 'failed' | 'cancelled' | 'dismissed' | 'timeout' | 'expired';
@@ -273,8 +282,9 @@ export interface Creation {
   /** The file carries sound: a clip rendered with sound, or an uploaded audio file. */
   hasAudio?: boolean;
   isUploaded?: boolean;
-  /** Origin of the creation: 'web' (studio), 'sdk', 'mcp' or 'api' (raw
-   *  REST). Powers the dashboard's SDK / MCP cloud collections. */
+  /** Origin of the creation: 'web' (studio), 'sdk', 'mcp', 'api' (raw
+   *  REST) or 'bot' (the official Telegram bot); imported rows carry 'legacy' or
+   *  'gen6'. Powers the dashboard's SDK / MCP cloud collections. */
   source?: string;
   /** True for byte-identical duplicates made with `creations.clone`. Only set
    *  when the server actually sent the flag (single-creation fetches). */
@@ -498,8 +508,10 @@ export interface ArtisticStyleParams {
 export interface WallpaperParams {
   /** The creation to expand/resize into the target dimension. */
   inputCreationId: string;
-  /** Target wallpaper dimension id — drives pricing server-side (unknown
-   *  values are rejected, fail-closed). Quality is forced to Ultra. */
+  /** Target wallpaper dimension id — drives pricing server-side. Landscape: `'standard'` (4:3), `'photo'` (3:2),
+   *  `'widescreen'` (16:9), `'ultrawide'` (21:9), each with its own price. Also accepted, at the `'standard'` price:
+   *  `'square'`, `'portraitphoto'`, `'portraitstandard'`, `'portraitwidescreen'`, `'phonefullscreen'`. Any other id is
+   *  refused before any charge: 400 `INVALID_DIMENSION`, with `message` and `allowed`. Quality is forced to Ultra. */
   dimension: string;
   /** Up to 3 extra soft-conditioning references. */
   refCreationIds?: string[];
@@ -831,6 +843,8 @@ export interface StatsOverview {
     imageBytes: number;
     videoBytes: number;
     uploadBytes: number;
+    /** TIXI conversations, counted in `usedBytes` (servers that do not send it: absent). */
+    conversationBytes?: number;
     trashBytes: number;
   };
   counters: {
@@ -1002,7 +1016,7 @@ export interface TierInfo {
 export interface ClientOptions {
   /** `2dai_sk_<keyId>_<secret>` from the dashboard → Integrations → API keys. */
   apiKey: string;
-  /** API origin. Default `https://dapp.2dai.io:444`. */
+  /** API origin. Default `https://api.2dai.io`; the old `https://dapp.2dai.io:444` keeps working. */
   baseUrl?: string;
   /** Injectable fetch (tests / custom agents). Defaults to the global. */
   fetch?: typeof fetch;
@@ -1034,3 +1048,706 @@ export interface ClientOptions {
  *  this means teaching `machineSourceFromUserAgent` about the new token too —
  *  the two live and die together. */
 export type Integration = 'sdk' | 'mcp' | 'telegram';
+
+// ─── TIXI chats (scope `chats`) ────────────────────────────────────────────────
+// Read and organise only: nothing here sends a message, creates or branches a chat, or changes its mode / NSFW
+// setting. A read writes nothing (the chat stays « unseen » on the web).
+
+/** Colour of a chat folder or a Studio folder. */
+export type FolderColor = 'violet' | 'indigo' | 'blue' | 'sky' | 'teal' | 'green' | 'amber' | 'orange' | 'pink' | 'red';
+
+/** The kind of a TIXI chat. */
+export type ChatMode = 'free' | 'image' | 'video';
+
+/** One TIXI chat (a row of `chats.list`). */
+export interface Chat {
+  chatId: string;
+  title: string;
+  /** `''` until TIXI has summarised the chat. */
+  summary: string;
+  mode: ChatMode;
+  favorite: boolean;
+  nsfw: boolean;
+  /** The chat folder, `null` = no folder. */
+  chatFolderId: string | null;
+  messageCount: number;
+  /** Text weight, counted in the storage quota. */
+  bytes: number;
+  createdAt: string;
+  updatedAt: string;
+  lastMessageAt: string | null;
+  trashed: boolean;
+  trashedAt: string | null;
+  /** Generations launched from this chat's cards, still in the queue. */
+  generating: number;
+  /** TIXI is writing a reply right now (trash and delete answer 409 `TURN_IN_PROGRESS`). */
+  busy: boolean;
+  branchedFrom: { chatId: string; messageIndex: number } | null;
+  lastResult: { at: string; outcome: 'generated' | 'failed'; unseen: boolean } | null;
+}
+
+/** One reference of a chat; messages point at it by `index`. */
+export interface ChatReference {
+  index: number;
+  creationId: string;
+  kind: MediaKind;
+  role: 'subject' | 'style' | 'idea' | 'unknown';
+  /** Vision caption (`''` when none), cut at `maxChars`. */
+  description: string;
+  /** The creation is no longer available. */
+  missing: boolean;
+  /** Video references only. */
+  frame?: 'first' | 'last';
+  /** Audio references only. */
+  durationMs?: number;
+}
+
+/** Settings of a prompt card. */
+export interface ChatCardSettings {
+  quality?: string;
+  aspectRatio?: string;
+  duration?: number;
+  style?: string;
+  dimension?: string;
+  artisticStyleId?: string;
+}
+
+/** The working draft of a chat (its latest prompt card). */
+export interface ChatDraft {
+  messageIndex: number;
+  tool: string | null;
+  prompt: string;
+  negativePrompt: string | null;
+  settings: ChatCardSettings;
+}
+
+/** `chats.get` → `chat`: the row plus the reference table and the draft. */
+export interface ChatDetail extends Chat {
+  references: ChatReference[];
+  draft: ChatDraft | null;
+}
+
+/** A live creation made from a card. `downloadUrl` is absolute here (the server sends `/cdn/file/<cdnId>`): GET it
+ *  with the same Bearer key. */
+export interface ChatResult {
+  creationId: string;
+  mediaKind: MediaKind;
+  nsfwFlagged: boolean;
+  width?: number;
+  height?: number;
+  variant?: string;
+  generatedAt?: string;
+  downloadUrl?: string;
+}
+
+/** The action of an assistant reply. */
+export interface ChatCard {
+  kind: 'draft' | 'generate' | 'search' | 'navigate' | 'show' | 'crop' | 'quote' | 'clarify';
+  /** draft / generate: `'image-gen'`, `'character-ref'`, `'smart-edit'`, `'style-transfer'`, `'artist-painter'`,
+   *  `'wallpaper-resize'`, `'video'` or `'video-next'`. */
+  tool?: string;
+  prompt?: string;
+  negativePrompt?: string;
+  settings?: ChatCardSettings;
+  costUsd?: number;
+  costIsEstimate?: boolean;
+  variants?: Array<{ label: string; prompt: string }>;
+  /** `ChatReference.index` values the prompt uses. */
+  promptReferences?: number[];
+  /** The tool needs a reference and none is usable. */
+  missingReferences?: true;
+  /** `running` (a generation is in the queue) › `generated` (a live result) › `failed` › `draft` (never launched). */
+  status?: 'draft' | 'running' | 'generated' | 'failed';
+  /** Generations still running (`queue.get` works on them). */
+  queueIds?: string[];
+  /** Live creations made from this card, oldest first (at most 24). */
+  results?: ChatResult[];
+  failure?: { status: string; variant?: string; at: string };
+  searchQuery?: string;
+  showReferences?: number[];
+  crop?: { referenceIndex: number; subject: string; found: boolean };
+}
+
+/** One message of a chat. */
+export interface ChatMessage {
+  /** Dense per chat; may skip deleted rows. */
+  index: number;
+  role: 'user' | 'assistant';
+  createdAt: string;
+  /** role `user`: what the user wrote. */
+  text?: string;
+  /** role `assistant`: TIXI's reply (`''` when blocked); may hold `<Ref N>` markers. */
+  reply?: string;
+  /** A text field was cut at `maxChars`. */
+  truncated?: true;
+  /** The user edited and resent this message. */
+  edited?: true;
+  /** role `user`: references attached to the message (`ChatReference.index`). */
+  references?: number[];
+  /** role `assistant`: the action of the reply (absent for a plain reply). */
+  card?: ChatCard;
+  /** Automatic note: a card's generation finished or failed. */
+  system?: {
+    kind: 'generated' | 'failed';
+    fromIndex: number;
+    tool?: string;
+    creationId?: string;
+    status?: string;
+    variant?: string;
+    gone?: 'trashed' | 'deleted';
+  };
+  /** Moderation refused the reply. */
+  blocked?: { by: 'input' | 'output'; reason: string | null };
+}
+
+/** Order of `chats.list`. Default `last-message` (`trashed-at` with `trashed: true`). */
+export type ChatSort = 'last-message' | 'updated' | 'created' | 'az' | 'trashed-at';
+
+export interface ChatListOptions {
+  /** Matched in the title or the summary, case-insensitive (first 64 characters). Message texts are not searched. */
+  search?: string;
+  /** A chat folder id, or `'none'` for the chats in no folder. */
+  chatFolderId?: string;
+  /** `true` = favourites only, `false` = the others. */
+  favorite?: boolean;
+  mode?: ChatMode;
+  /** Drop the NSFW chats (they are listed by default, with `nsfw: true`). */
+  excludeNsfw?: boolean;
+  /** The conversations trash instead of the active chats. */
+  trashed?: boolean;
+  sort?: ChatSort;
+  /** 1..100, default 20. */
+  limit?: number;
+  /** ≥ 1, default 1. */
+  page?: number;
+  signal?: AbortSignal;
+}
+
+export interface ChatPage {
+  chats: Chat[];
+  /** The filtered set. */
+  total: number;
+  page: number;
+  limit: number;
+  hasMore: boolean;
+  /** The whole account; `max` = the chat limit (0 = unlimited). */
+  counts: { active: number; trashed: number; max: number };
+}
+
+export interface ChatReadOptions {
+  /** The page of messages just older than this index. */
+  before?: number;
+  /** The page of messages from this index on (reading forward). Not with `before`. */
+  from?: number;
+  /** 1..100, default 30. */
+  limit?: number;
+  /** `0` or absent (default) = full texts; any other value is clamped to 100..20000. Cuts texts, card prompts and
+   *  reference captions. */
+  maxChars?: number;
+  signal?: AbortSignal;
+}
+
+/** `chats.get`: messages are oldest first within the page. */
+export interface ChatThread {
+  chat: ChatDetail;
+  messages: ChatMessage[];
+  /** Default / `before`: older messages exist. `from`: newer messages exist. */
+  hasMore: boolean;
+  /** Pass as `before` for the older page (`null` when reading forward). */
+  nextBefore: number | null;
+  /** Pass as `from` for the newer page (`null` when reading backward). */
+  nextFrom: number | null;
+}
+
+export interface ChatPatch {
+  /** Cut at 80 characters; becomes the user's title. */
+  title?: string;
+  favorite?: boolean;
+}
+
+export interface ChatPurgeOptions {
+  /** 1..200 valid chat ids of the trash (else 400 `INVALID_CHAT_IDS`). */
+  chatIds?: string[];
+  /** Only chats trashed more than N days ago: an integer 1..3650 (else 400 `INVALID_OLDER_THAN_DAYS`). With `chatIds`:
+   *  those chats, if trashed long enough. */
+  olderThanDays?: number;
+  signal?: AbortSignal;
+}
+
+// ─── Chat / Studio folders ─────────────────────────────────────────────────────
+
+export interface ChatFolder {
+  chatFolderId: string;
+  title: string;
+  color: FolderColor;
+  sortIndex: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WorkflowFolder {
+  workflowFolderId: string;
+  title: string;
+  color: FolderColor;
+  sortIndex: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ItemFolderInput {
+  /** 1..40 characters. */
+  title: string;
+  /** Default: the next colour in turn. */
+  color?: FolderColor;
+}
+
+export interface ItemFolderPatch {
+  title?: string;
+  color?: FolderColor;
+  /** 0..100000. */
+  sortIndex?: number;
+}
+
+export interface ItemFolderDeleteOptions {
+  /** `keep` (default): the items go back to « no folder ». `trash`: every live item goes to its trash first (a
+   *  workflow's run is stopped and its task paused; a chat where TIXI is replying is skipped). */
+  items?: 'keep' | 'trash';
+  signal?: AbortSignal;
+}
+
+export interface ChatFolderDeleteResult {
+  chatFolderId: string;
+  deleted: true;
+  /** Items that left the folder (the trashed ones included). */
+  cleared: number;
+  trashed: number;
+  skipped: number;
+  trashedChatIds: string[];
+}
+
+export interface WorkflowFolderDeleteResult {
+  workflowFolderId: string;
+  deleted: true;
+  cleared: number;
+  trashed: number;
+  skipped: number;
+  trashedWorkflowIds: string[];
+}
+
+// ─── Studio (scope `studio`) ───────────────────────────────────────────────────
+// Look, organise, run and schedule existing workflows. Nothing here creates, duplicates or edits a workflow graph,
+// and the raw graph is never sent: `workflows.get` returns a readable summary.
+
+/** Studio open or not: `null` = open. */
+export interface StudioGate {
+  open: false;
+  reason: 'paused' | 'tier';
+  message: string;
+  requiredTier: string | null;
+  requiredTierName: string | null;
+}
+
+/** `me().studio`. Counts are `null` when the server could not read them. */
+export interface StudioAccount {
+  available: boolean;
+  gate: StudioGate | null;
+  workflows: number | null;
+  trashedWorkflows: number | null;
+  maxWorkflows: number;
+  maxToolsPerWorkflow: number;
+  canUseTasks: boolean;
+  tasks: number | null;
+  activeTasks: number | null;
+  maxTasks: number;
+  liveRuns: number | null;
+}
+
+export type StudioRunStatus = 'running' | 'stopping' | 'completed' | 'partial' | 'failed' | 'cancelled';
+
+/** A workflow (a row of `studio.workflows.list`). */
+export interface StudioWorkflow {
+  workflowId: string;
+  title: string;
+  favorite: boolean;
+  /** Locked = the graph cannot be edited in the editor; runs and tasks still work. */
+  locked: boolean;
+  /** The Studio folder, `null` = no folder. */
+  workflowFolderId: string | null;
+  nodeCount: number;
+  revision: number;
+  createdAt: string;
+  updatedAt: string;
+  /** Last real edit (graph or rename). */
+  editedAt: string;
+  lastRunAt: string | null;
+  lastRunId: string | null;
+  lastRunStatus: StudioRunStatus | null;
+  runCount: number;
+  /** A run of this workflow is active now. */
+  live: boolean;
+  trashed: boolean;
+  trashedAt: string | null;
+  /** Last output shown on the card (Block NSFW applied). */
+  cover: { creationId: string; kind: MediaKind } | null;
+  task: { taskId: string; title: string; enabled: boolean; nextRunAt: string | null; pausedReason: string | null } | null;
+  viewUrl: string;
+}
+
+/** A readable summary of one box of the graph. */
+export interface StudioBox {
+  boxId: string;
+  /** Block type id, e.g. `'tool.image-gen'`. */
+  block: string;
+  title: string;
+  /** « #2 » when another box shows the same title, else `null`. */
+  boxIndex: number | null;
+  category: 'inputs' | 'tools' | 'ai' | 'conditions' | 'settings' | 'helpers' | 'outputs';
+  /** Counts toward « tools per workflow ». */
+  tool: boolean;
+  /** Boxes wired into this one. */
+  from: string[];
+  /** The box's own prompt / text setting, cut at 300 characters. */
+  prompt: string | null;
+  /** Save / Folder box: its Cloud collection. */
+  folderId: string | null;
+}
+
+export type StudioSettingType =
+  | 'text' | 'textarea' | 'number' | 'boolean' | 'choice' | 'creation' | 'folder' | 'randomSource' | 'artisticStyle' | 'seconds';
+
+/** One setting of an input box: what `inputs` may change for a run, a quote or a task. */
+export interface StudioInputSetting {
+  key: string;
+  label: string;
+  /** `creation` = a creationId of your drive; `folder` = a Cloud collection id; `randomSource` = `{ kind, id, label,
+   *  count?, allowNSFW? }`. */
+  type: StudioSettingType;
+  value: unknown;
+  required: boolean;
+  /** Choice options. A value keeps its own type: durations are numbers, most others text. */
+  options: Array<{ value: string | number; label: string; locked: boolean }> | null;
+  min: number | null;
+  max: number | null;
+  maxLength: number | null;
+}
+
+/** An `input.*` or `setting.*` box. */
+export interface StudioInputBox {
+  boxId: string;
+  block: string;
+  title: string;
+  boxIndex: number | null;
+  /** Wired to something (an unlinked input does nothing in a run). */
+  linked: boolean;
+  settings: StudioInputSetting[];
+}
+
+/** A problem that blocks or warns, e.g. `FOLDER_GONE` (a Save box files into a deleted collection). */
+export interface StudioIssue {
+  code: string;
+  message: string;
+  boxId: string | null;
+  setting: string | null;
+}
+
+/** `studio.workflows.get`: the summary, never the raw graph. */
+export interface StudioWorkflowDetail {
+  workflow: StudioWorkflow;
+  boxes: StudioBox[];
+  inputs: StudioInputBox[];
+  issues: StudioIssue[];
+  task: StudioTask | null;
+  activeRunId: string | null;
+  /** The 5 latest runs, newest first. */
+  recentRuns: StudioRunSummary[];
+}
+
+export type StudioWorkflowSort = 'az' | 'edited' | 'last-run';
+
+export interface StudioWorkflowListOptions {
+  /** A Studio folder id, or `'none'` for the workflows in no folder. */
+  workflowFolderId?: string;
+  favorite?: boolean;
+  /** Title search (64 characters max). Sent as `q`. */
+  search?: string;
+  /** Default `az`. */
+  sort?: StudioWorkflowSort;
+  /** The trash instead (newest trashed first). */
+  trashed?: boolean;
+  /** 1..100, default 25. */
+  limit?: number;
+  /** ≥ 1, default 1. */
+  page?: number;
+  signal?: AbortSignal;
+}
+
+export interface StudioWorkflowPage {
+  workflows: StudioWorkflow[];
+  total: number;
+  page: number;
+  limit: number;
+  /** Computed by the SDK: `page * limit < total`. */
+  hasMore: boolean;
+  counts: { active: number; trashed: number };
+  limits: { maxWorkflows: number; maxToolsPerWorkflow: number; canUseTasks: boolean; maxTasks: number };
+}
+
+export interface StudioWorkflowPatch {
+  /** 1..80 characters. */
+  title?: string;
+  favorite?: boolean;
+  locked?: boolean;
+}
+
+export type StudioWorkflowBatchAction = 'trash' | 'restore' | 'delete';
+
+export interface StudioWorkflowBatchResult {
+  done: string[];
+  failed: Array<{ workflowId: string; error: string }>;
+}
+
+/** Values for input boxes, for one run / quote only (never saved in the workflow): `{ [boxId]: { [settingKey]: value } }`.
+ *  Only `input.*` / `setting.*` boxes (`StudioWorkflowDetail.inputs`). A Folder box takes `{ folderId: '<collection>' }`. */
+export type StudioInputs = Record<string, Record<string, unknown>>;
+
+export interface StudioQuoteParams {
+  inputs?: StudioInputs;
+  /** `'all'` = run every box again (no reuse); a list of boxIds = regenerate those boxes. */
+  force?: 'all' | string[];
+  signal?: AbortSignal;
+}
+
+export interface StudioRunParams extends StudioQuoteParams {
+  /** The revision you looked at (an integer ≥ 1); older than the saved one → 409 `STALE_REVISION`. Default: the
+   *  current one. */
+  revision?: number;
+  /** A spending limit in USD. At start: 409 `COST_ABOVE_MAX`, nothing charged, when the quote ceiling is above it.
+   *  During the run: a paid step that would bring the run's charges past it is not submitted — that step fails
+   *  `COST_ABOVE_MAX` (nothing charged for it) and the run stops, resumable. */
+  maxCostUsd?: number;
+}
+
+export interface StudioQuoteStep {
+  boxId: string;
+  block: string;
+  title: string;
+  boxIndex: number | null;
+  costUsd: number;
+  reused: boolean;
+  fullCostUsd: number | null;
+  conditional: boolean;
+}
+
+/** `studio.runs.quote`: free, writes nothing. */
+export interface StudioQuote {
+  /** `false` = the run would be refused (see `errors`). */
+  ok: boolean;
+  /** Ceiling (dearest branch, `auto` quality at its top): the credit gate and `maxCostUsd` compare to it. */
+  totalUsd: number;
+  minUsd: number;
+  /** `totalUsd` is a ceiling; the real charge may be lower. */
+  upTo: boolean;
+  /** Every step run again (`force: 'all'`). */
+  fullUsd: number;
+  fullUpTo: boolean;
+  /** Steps reused at $0. */
+  reusedCount: number;
+  /** Every paid step would be reused. */
+  nothingChanged: boolean;
+  creditUsd: number;
+  enoughCredit: boolean;
+  /** `null` = the key has no cap. */
+  keySpendLimitUsd: number | null;
+  keySpentUsd: number;
+  keyHeadroomUsd: number | null;
+  tools: number;
+  maxTools: number;
+  media: number;
+  mediaLeftToday: number | null;
+  tixi: number;
+  /** `null` = unlimited. */
+  tixiLeftToday: number | null;
+  steps: StudioQuoteStep[];
+  errors: StudioIssue[];
+  /** `LOW_CREDIT`, `RANDOM_SOURCE_EMPTY`, … */
+  warnings: StudioIssue[];
+}
+
+export type StudioRunStepStatus =
+  | 'waiting' | 'ready' | 'submitting' | 'queued' | 'processing' | 'done' | 'failed' | 'blocked' | 'skipped' | 'cancelled' | 'bypassed';
+
+export interface StudioRunStep {
+  boxId: string;
+  block: string;
+  title: string;
+  boxIndex: number | null;
+  status: StudioRunStepStatus;
+  /** `null` when nothing was charged. */
+  costUsd: number | null;
+  refunded: boolean;
+  /** Result reused at $0. */
+  reused: boolean;
+  /** The generation row (`queue.get` works on it). */
+  queueId: string | null;
+  error: { code: string; message: string } | null;
+  note: string | null;
+  /** Media this step made (your live files; Block NSFW applied). */
+  creationIds: string[];
+  /** Text this step made, cut at 2 000 characters. */
+  text: string | null;
+  textTruncated: boolean;
+}
+
+/** A run in a list. */
+export interface StudioRunSummary {
+  runId: string;
+  workflowId: string;
+  workflowTitle: string;
+  status: StudioRunStatus;
+  active: boolean;
+  /** Counted steps done / in all; steps not taken (branches). */
+  done: number;
+  total: number;
+  notTaken: number;
+  costEstimateUsd: number;
+  costChargedUsd: number;
+  costRefundedUsd: number;
+  /** Charged − refunded. */
+  netCostUsd: number;
+  createdAt: string;
+  updatedAt: string;
+  endedAt: string | null;
+  cancelRequested: boolean;
+  resumable: boolean;
+  startedBy: 'manual' | 'api' | 'task' | 'new-file';
+  /** The key its paid steps are charged to: the starting key, or the key of the last resume by API (a task run
+   *  resumed by a key stays a task run). `null` = charged to the account (web). */
+  apiKeyId: string | null;
+  /** Only when `startedBy` is `api`: the starting key's label, as it was then (a later rename, revoke or resume does
+   *  not change it). */
+  apiKeyLabel: string | null;
+  reusedCount: number;
+  waitingForSlot: { since: string; used: number; max: number } | null;
+  /** A Stop box ended it (a success). */
+  stoppedBy: { boxId: string; title: string; reason: string | null } | null;
+  error: { code: string; message: string; boxId: string | null } | null;
+  viewUrl: string;
+}
+
+/** One run, with its steps and outputs. */
+export interface StudioRun extends StudioRunSummary {
+  steps: StudioRunStep[];
+  /** Every creation the run made, in run order. */
+  outputs: Array<{ creationId: string; kind: MediaKind; boxId: string }>;
+}
+
+export interface StudioRunListOptions {
+  workflowId?: string;
+  /** Live runs only. */
+  active?: boolean;
+  /** 1..50, default 20. */
+  limit?: number;
+  /** ISO date: runs older than it. */
+  before?: string;
+  signal?: AbortSignal;
+}
+
+export interface StudioRunPage {
+  runs: StudioRunSummary[];
+  gate: StudioGate | null;
+}
+
+export interface StudioRunRead {
+  run: StudioRun;
+  gate: StudioGate | null;
+}
+
+export type StudioTaskTrigger =
+  | { kind: 'interval'; everyMinutes: number }
+  | { kind: 'daily'; time: string; timeZone: string }
+  /** `folderId` = the watched Cloud collection. */
+  | { kind: 'folder-new-file'; folderId: string };
+
+export type StudioTaskPausedReason =
+  | 'failures' | 'credit' | 'moderation' | 'spend-cap' | 'account' | 'workflow-gone' | 'tier' | 'input-gone' | 'error'
+  | 'limits' | 'trashed';
+
+/** The task of a workflow (one per workflow). It fires on the scheduler, in the account's name, bounded by its own
+ *  daily cap, never by a key's limit. */
+export interface StudioTask {
+  taskId: string;
+  workflowId: string;
+  workflowTitle: string;
+  /** The workflow is in the trash: the task is suspended. */
+  workflowTrashed: boolean;
+  title: string;
+  enabled: boolean;
+  trigger: StudioTaskTrigger;
+  /** `folder-new-file`: the image / video input box the new file goes into. */
+  inputBoxId: string | null;
+  inputBox: { title: string; boxIndex: number | null } | null;
+  inputs: StudioInputs | null;
+  dailySpendCapUsd: number;
+  /** Today, UTC. */
+  spentTodayUsd: number;
+  nextRunAt: string | null;
+  /** A run of the workflow is live: the task waits for its end. */
+  waitingOnRunId: string | null;
+  failureCount: number;
+  pausedReason: StudioTaskPausedReason | null;
+  /** e.g. `FOLDER_GONE`, `QUEUE_BLOCKED`, `TOO_MANY_STEPS`. */
+  pausedCode: string | null;
+  pausedMessage: string | null;
+  pausedBoxId: string | null;
+  pausedAt: string | null;
+  /** `reason: 'account'` = the account's Terms are behind: the task skips its slots until they are accepted again. */
+  lastSkip: { at: string; reason: string; message: string | null } | null;
+  lastRun: { runId: string; status: string; createdAt: string; endedAt: string | null; netCostUsd: number } | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StudioTaskLimits {
+  canUseTasks: boolean;
+  maxTasks: number;
+  tasks: number;
+  activeTasks: number;
+  minIntervalMinutes: number;
+  maxIntervalMinutes: number;
+  intervalStepMinutes: number;
+  defaultDailySpendCapUsd: number;
+  minDailySpendCapUsd: number;
+  maxDailySpendCapUsd: number;
+  maxFailures: number;
+}
+
+export interface StudioTaskPage {
+  tasks: StudioTask[];
+  limits: StudioTaskLimits;
+}
+
+/** Never with a graph key (`graph`, `revision`, `nodes`, …): 400 `GRAPH_EDIT_NOT_ALLOWED`. */
+export interface StudioTaskCreateParams {
+  workflowId: string;
+  trigger: StudioTaskTrigger;
+  /** Default from the trigger (« Every hour », …). */
+  title?: string;
+  /** Default `true` (on), like the web. Must be a real boolean, else 400 `INVALID_SCHEDULE`. */
+  enabled?: boolean;
+  /** `folder-new-file`: the image / video input box the new file goes into. */
+  inputBoxId?: string;
+  inputs?: StudioInputs;
+  /** Default `limits.defaultDailySpendCapUsd`. */
+  dailySpendCapUsd?: number;
+}
+
+/** `title` and `enabled: false` need `manage`; `enabled: true`, `trigger`, `inputBoxId`, `inputs` and
+ *  `dailySpendCapUsd` need `generate`. `null` clears `inputBoxId` / `inputs`. */
+export interface StudioTaskPatch {
+  title?: string;
+  enabled?: boolean;
+  trigger?: StudioTaskTrigger;
+  inputBoxId?: string | null;
+  inputs?: StudioInputs | null;
+  dailySpendCapUsd?: number;
+}
