@@ -1,5 +1,15 @@
 # Changelog
 
+## 3.7.1 (2026-12-07)
+
+- **A waiting call follows a duplicate only with your own `clientToken`.** In 3.7.0 a waiting call (`wait: true`)
+  without a `clientToken` followed any 409 `IDEMPOTENT_RETRY` that named a job. Before server 2.15.9 the server's own
+  5 s match ignored some fields (wallpaper `dimension`, `negativePrompt`, `enhanced`, video `aspectRatio`,
+  `audioUse`, the prompt past 500 characters), so two different requests sent together could resolve with the same
+  creation, reported as a success. Now, without your own token, the duplicate throws as in 3.6.0: a
+  `ValidationError` with code `IDEMPOTENT_RETRY` and the first job in `err.queueId`. With your own token, nothing
+  changes. To run several identical generations at once, give each call its own `clientToken`.
+
 ## 3.7.0 (2026-12-06)
 
 A paid generation is never lost while waiting, fewer requests per generation, folder-group colours, simpler

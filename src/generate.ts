@@ -26,8 +26,9 @@ import type {
  *  too. `{ wait: false }` returns the ticket alone. A submit is never retried by the SDK. Once it is accepted, every
  *  error carries the ticket's `queueId` (`err.queueId`): collect the job with `queue.waitFor`, never submit it again.
  *  A duplicate submit (same `clientToken`, or the same body within ~5 s) answers 409 `IDEMPOTENT_RETRY` with the
- *  first job's `queueId` (servers 2.15.7+): a waiting call follows that job, charged once; with `wait: false` the
- *  `ValidationError` carries it (`err.queueId`).
+ *  first job's `queueId` (servers 2.15.7+). A waiting call that sent its own `clientToken` follows that job, charged
+ *  once; without one it throws, like `wait: false`: the `ValidationError` carries the first job (`err.queueId`).
+ *  Several identical generations at once need a distinct `clientToken` each.
  *  Refusals before any charge: `ValidationError`, `TierError`, `InsufficientCreditError`, `SpendLimitError`,
  *  `NsfwRejectedError`, `QueueLimitError`, `KeyPolicyQualityError`, `KeyPolicyDurationError`,
  *  `GenerationPausedError`. */
@@ -163,7 +164,8 @@ export function createGenerate(http: Http): GenerateNamespace {
  *  No clientToken is minted here: the server only honours a hex `[0-9a-f]{1,64}` token and otherwise derives its
  *  own 5 s hash of the body (prompt, settings, source, refs, audio), so an identical immediate retry is
  *  de-duplicated either way. `undefined` fields drop out at JSON.stringify. A duplicate answers 409
- *  `IDEMPOTENT_RETRY` with the first job's `queueId` (servers 2.15.7+): a waiting call follows that job, charged once.
+ *  `IDEMPOTENT_RETRY` with the first job's `queueId` (servers 2.15.7+): a waiting call follows that job, charged once,
+ *  only when the caller sent its own `clientToken` — the server's own match could be another request of the caller.
  *
  *  Waiting: without `opts.timeoutMs`, `defaultTimeoutMs` (a video) or 5 min; `videoTimeoutMs` raises it once the
  *  queue reports a clip. Every error past the submit carries the ticket's `queueId` (see `waitUntil`). */
@@ -179,7 +181,8 @@ async function submit(
   try {
     ticket = await http.request<QueueTicket>('POST', path, { json: body, signal: opts.signal });
   } catch (err) {
-    if (opts.wait === false || !(err instanceof ApiError) || err.code !== 'IDEMPOTENT_RETRY' || !err.queueId) throw err;
+    const ownToken = typeof body['clientToken'] === 'string' && body['clientToken'] !== '';
+    if (opts.wait === false || !ownToken || !(err instanceof ApiError) || err.code !== 'IDEMPOTENT_RETRY' || !err.queueId) throw err;
     ticket = { queueId: err.queueId, status: 'pending' };
     followed = true;
   }

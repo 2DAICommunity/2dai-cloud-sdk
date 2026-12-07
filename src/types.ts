@@ -471,8 +471,9 @@ export interface ImageParams {
    *  (`me().channels.image.<channel>.refs.max`; 6 on the Gen8 image engine). The cap is strict — 400 `TOO_MANY_REFS` (`max`, `got`) before any charge. Each reference adds a
    *  surcharge. */
   refCreationIds?: string[];
-  /** Idempotency token, hex `[0-9a-f]{1,64}`. Omitted: the server de-duplicates an identical submit within ~5 s by itself.
-   *  A repeat answers 409 `IDEMPOTENT_RETRY` with the first job's `queueId`; a waiting call follows that job. */
+  /** Idempotency token, hex `[0-9a-f]{1,64}`. A repeat answers 409 `IDEMPOTENT_RETRY` with the first job's `queueId`
+   *  and a waiting call follows that job. Omitted: the server still refuses an identical submit within ~5 s, and the
+   *  call throws instead of following; send a distinct token per call to run several identical generations at once. */
   clientToken?: string;
   /** Official bot integrations only — see {@link TelegramAuthor}. */
   telegramUser?: TelegramAuthor;
@@ -612,7 +613,7 @@ export interface VideoParams {
 export interface SimilarOptions extends SubmitOptions {
   /** Idempotency token, hex `[0-9a-f]{1,64}`, as on the other `generate.*` methods: a second submit with the same
    *  token while the first job exists is not charged again (409 `IDEMPOTENT_RETRY`; a waiting call follows the first
-   *  job instead). Honoured by servers 2.15.7+; older ones ignore it on this route. */
+   *  job instead). Omitted, a duplicate throws. Honoured by servers 2.15.7+; older ones ignore it on this route. */
   clientToken?: string;
   /** Official bot integrations only — see {@link TelegramAuthor}. */
   telegramUser?: TelegramAuthor;

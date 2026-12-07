@@ -557,7 +557,9 @@ the official Telegram bot (its video stops at `high`); anything you build report
 Only reads are retried (every GET, and a Studio quote, which writes nothing), honouring `Retry-After`. Writes are
 sent once: generation submits above all (they may charge). The server itself de-duplicates an identical submit within
 ~5 s (`409 IDEMPOTENT_RETRY`, nothing charged twice), and a hex `clientToken` you pass sets that window explicitly.
-That 409 carries the first job's `queueId` (server 2.15.7+): a waiting call follows that job instead of throwing.
+That 409 carries the first job's `queueId` (server 2.15.7+): a waiting call that sent its own `clientToken` follows
+that job instead of throwing; without one it throws, with `err.queueId`. To run several identical generations at
+once, give each call its own `clientToken`.
 
 ## License
 
