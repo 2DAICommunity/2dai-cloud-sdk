@@ -12,6 +12,13 @@ export interface ApiErrorBody {
 /** Where the Terms of Use live: a relative `termsUrl` (`/terms`, older servers) is read on this site. */
 const WEBSITE_URL = 'https://www.2dai.io';
 
+/** A non-empty string, else undefined. */
+const text = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined);
+/** The strings of an array, else undefined. */
+const texts = (v: unknown): string[] | undefined => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : undefined);
+/** A model channel name, else undefined. */
+const channelOf = (v: unknown): 'default' | 'next' | undefined => (v === 'default' || v === 'next' ? v : undefined);
+
 export class ApiError extends Error {
   /** Machine-readable server code, e.g. `INSUFFICIENT_CREDIT`. */
   readonly code: string;
@@ -33,8 +40,7 @@ export class ApiError extends Error {
    *  Absent on other errors, on a refusal of NSFW content while NSFW is off, and when the category is unknown. The
    *  sentence to show is `message`. */
   get category(): string | undefined {
-    const c = this.details.category;
-    return typeof c === 'string' && c ? c : undefined;
+    return text(this.details.category);
   }
 
   /** On a moderation refusal: the absolute link to the 2DAI Terms of Use (`https://www.2dai.io/terms`), to show next
@@ -43,6 +49,15 @@ export class ApiError extends Error {
     const t = typeof this.details.termsUrl === 'string' ? this.details.termsUrl.trim() : '';
     if (!t) return undefined;
     return /^https?:\/\//i.test(t) ? t : `${WEBSITE_URL}/${t.replace(/^\/+/, '')}`;
+  }
+
+  /** The generation this error is about, when there is one. Set on every error a waiting call
+   *  (`generate.*({ wait: true })`, `queue.waitFor`) throws once the submit was accepted, and on 409
+   *  `IDEMPOTENT_RETRY` (the first job of a duplicate submit; server 2.15.7+): the job exists and may be
+   *  charged — collect it with `queue.waitFor(queueId)`, never submit it again. */
+  get queueId(): string | undefined {
+    const q = this.details.queueId;
+    return typeof q === 'string' ? q : undefined;
   }
 
   /** Build the most specific error subclass from an HTTP status + body. */
@@ -121,10 +136,10 @@ export class AuthError extends ApiError {}
 export class ScopeError extends ApiError {
   /** The first scope the key lacks. */
   get requiredScope(): string | undefined { return this.details.requiredScope as string | undefined; }
-  /** Every scope the route needs, e.g. `['chats', 'manage']` (servers that send it). */
+  /** Every scope the route needs, e.g. `['chats', 'manage']`; `[requiredScope]` on a one-scope route (every route
+   *  sends it from server 2.15.7). */
   get requiredScopes(): string[] | undefined {
-    const r = this.details.requiredScopes;
-    return Array.isArray(r) ? r.filter((v): v is string => typeof v === 'string') : undefined;
+    return texts(this.details.requiredScopes);
   }
   /** The scopes the key has. Scopes are fixed when a key is minted: a missing one means a new key. */
   get scopes(): string[] | undefined { return this.details.scopes as string[] | undefined; }
@@ -170,13 +185,11 @@ export class TierError extends ApiError {
   }
   /** The model channel the request was on (`'default'` / `'next'`), when the server sends it. */
   get channel(): 'default' | 'next' | undefined {
-    const c = this.details.channel;
-    return c === 'default' || c === 'next' ? c : undefined;
+    return channelOf(this.details.channel);
   }
   /** The engine behind that channel (`'gen8'`, …), as `me().modelChannels` names it, when the server sends it. */
   get engine(): string | undefined {
-    const e = this.details.engine;
-    return typeof e === 'string' && e ? e : undefined;
+    return text(this.details.engine);
   }
 }
 
@@ -188,8 +201,7 @@ export class NsfwRejectedError extends ApiError {
   get nsfwRate(): number | undefined { return this.details.nsfwRate as number | undefined; }
   /** On `NSFW_REFS_BLOCKED`: the reference creations that were refused. */
   get blockedCreationIds(): string[] | undefined {
-    const ids = this.details.blockedCreationIds;
-    return Array.isArray(ids) ? ids.filter((v): v is string => typeof v === 'string') : undefined;
+    return texts(this.details.blockedCreationIds);
   }
 }
 
@@ -219,13 +231,11 @@ export class DurationError extends ValidationError {
   }
   /** The model channel the request was on (`'default'` / `'next'`), when the server sends it (server ≥ 2.9.0). */
   get channel(): 'default' | 'next' | undefined {
-    const c = this.details.channel;
-    return c === 'default' || c === 'next' ? c : undefined;
+    return channelOf(this.details.channel);
   }
   /** The engine behind that channel (`'gen8'`, …), when the server sends it (server ≥ 2.9.0). */
   get engine(): string | undefined {
-    const e = this.details.engine;
-    return typeof e === 'string' && e ? e : undefined;
+    return text(this.details.engine);
   }
 }
 
@@ -236,8 +246,7 @@ export class DurationError extends ValidationError {
 export class KeyPolicyQualityError extends ApiError {
   /** The highest preset id this request may submit for that `kind` (e.g. `normal`), when the server sends it. */
   get maxQuality(): string | undefined {
-    const q = this.details.maxQuality;
-    return typeof q === 'string' && q ? q : undefined;
+    return text(this.details.maxQuality);
   }
   /** Which ceiling refused the preset, `'image'` or `'video'`, when the server sends it. */
   get kind(): 'image' | 'video' | undefined {
@@ -270,7 +279,6 @@ export class GenerationFailedError extends ApiError {
     });
   }
   get status(): string { return this.details.status as string; }
-  get queueId(): string | undefined { return this.details.queueId as string | undefined; }
   /** Machine-readable outcome code (e.g. `NSFW_MAX_EXCEEDED`, `CAPACITY_FULL`) — branch on this. */
   get errorCode(): string | undefined { return this.details.errorCode as string | undefined; }
   /** Human-readable outcome to show a person. */
@@ -278,15 +286,15 @@ export class GenerationFailedError extends ApiError {
 }
 
 /** 403 `KEY_POLICY_FORBIDDEN` — a bot, community or partner key (a key with a policy) cannot reach TIXI chats,
- *  Studio or the `finance` routes. Use a personal key. */
+ *  Studio or the `finance` routes, whatever its scopes (from server 2.15.7 a policy key without the `finance` scope
+ *  gets this too, no longer `MISSING_SCOPE`). Use a personal key. */
 export class KeyPolicyForbiddenError extends ApiError {}
 
 /** 409 `RUN_IN_PROGRESS` — the workflow already has a live run: follow `runId` (`studio.runs.waitFor`). Nothing was
  *  charged. */
 export class RunInProgressError extends ApiError {
   get runId(): string | undefined {
-    const r = this.details.runId;
-    return typeof r === 'string' && r ? r : undefined;
+    return text(this.details.runId);
   }
 }
 
@@ -301,8 +309,7 @@ export class CostAboveMaxError extends ApiError {
 export class FolderGoneError extends ApiError {
   get boxId(): string | undefined { return this.details.boxId as string | undefined; }
   get boxIds(): string[] | undefined {
-    const b = this.details.boxIds;
-    return Array.isArray(b) ? b.filter((v): v is string => typeof v === 'string') : undefined;
+    return texts(this.details.boxIds);
   }
 }
 
@@ -326,13 +333,13 @@ export class GraphEditNotAllowedError extends ValidationError {
  *  `pinned`). Nothing was written. */
 export class UnsupportedFieldError extends ValidationError {
   get fields(): string[] | undefined {
-    const f = this.details.fields;
-    return Array.isArray(f) ? f.filter((v): v is string => typeof v === 'string') : undefined;
+    return texts(this.details.fields);
   }
 }
 
-/** A client-side `waitFor` deadline elapsed before the job reached a terminal state (`queueId` for a generation,
- *  `runId` for a Studio run). The job keeps running. */
+/** A client-side wait deadline elapsed before the job reached a terminal state (`queueId` for a generation, `runId`
+ *  for a Studio run), including when the server could not be read until then (network, 429, 5xx). The job keeps
+ *  running and stays charged: collect it with `queue.waitFor` / `studio.runs.waitFor`, never submit it again. */
 export class TimeoutError extends ApiError {
   constructor(message: string, queueId?: string, extra?: ApiErrorBody) {
     super('CLIENT_TIMEOUT', 0, message, { queueId, ...(extra ?? {}) });
@@ -371,6 +378,15 @@ function messageForCode(code: string, status: number): string {
     STUDIO_PAUSED: 'Studio is paused for a short while. Nothing was charged; try again later.',
     GRAPH_EDIT_NOT_ALLOWED: 'Workflows are edited only in the Studio editor. Nothing was written.',
     UNSUPPORTED_FIELD: 'The API never changes this field. Nothing was written.',
+    AUTH_UNAVAILABLE: 'The key could not be checked right now. Retry after the Retry-After delay (about 5 s).',
+    IDEMPOTENT_RETRY: 'This exact generation was just submitted; it was not charged twice.',
+    NOT_PENDING: 'Only a queued generation can be cancelled; this one is already rendering or finished (see status).',
+    KEY_POLICY_TOOL: "This API key's policy does not allow this tool.",
+    CLONE_NOT_PUBLISHABLE: 'A copy of a creation that is not yours cannot be made public.',
+    QUEUE_IDS_REQUIRED: 'Pass at least one queue id.',
+    TOO_MANY_QUEUE_IDS: 'Too many queue ids in one call (see max).',
+    INVALID_QUEUE_ID: 'A queue id is not valid (see queueId).',
+    INVALID_COLOR: 'Unknown colour. Use violet, indigo, blue, sky, teal, green, amber, orange, pink or red.',
     ASSISTANT_DISABLED: 'TIXI is switched off on the server right now. Try again later.',
     CHAT_NOT_FOUND: 'No such chat on this account.',
     WORKFLOW_NOT_FOUND: 'No such workflow on this account.',

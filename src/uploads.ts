@@ -4,7 +4,7 @@
 // moderation pass as the studio (throws NsfwRejectedError on block).
 
 import { ApiError } from './errors';
-import { mimeFromFilename, normalizeCreation } from './internal';
+import { extFromContentType, mimeFromFilename, normalizeCreation } from './internal';
 import type { Http } from './http';
 import type { Creation, DuplicateCheck, UploadInput } from './types';
 
@@ -12,17 +12,20 @@ export interface UploadsNamespace {
   /** Upload an image/gif/mp4 (an `.m4v` is accepted and stored as mp4) and return the created (uploaded) creation.
    *  Optional lineage: `croppedFromCreationId` / `erasedFromCreationId`
    *  (mutually exclusive) record the upload as an edit of an existing
-   *  creation you own; `targetFolderId` files it directly into a folder. */
+   *  creation you own; `targetFolderId` files it directly into a folder. Scope `generate`. Refusals:
+   *  `NsfwRejectedError`, 400 `INVALID_MIME` / `NO_FILE`, 403 `VIDEOS_NOT_ALLOWED` /
+   *  `UPLOAD_NOT_ALLOWED_FOR_TIER`, 413 `FILE_TOO_LARGE`, 409 `DUPLICATE_IN_FOLDER`, 429 `UPLOAD_IN_PROGRESS` (too
+   *  many uploads at once on this account), 503 `UPLOAD_BUSY` (retry after `retryAfterS`). */
   image(input: UploadInput): Promise<Creation>;
   /** Upload an MP3 (5 min max, tier-gated — 403 `AUDIO_NOT_ALLOWED` below the tier that opens it, 400
    *  `AUDIO_TOO_LONG` over) and return the created audio creation: pass its `creationId` as `audioCreationId` to
    *  `generate.video` on a channel whose engine renders sound (`me().modelLabels`), as the clip's music / sound
    *  design or as a voice sample. `targetFolderId` files it into a folder. No pixels, so no vision caption: the
-   *  file name and length label it. */
+   *  file name and length label it. Scope `generate`. */
   audio(input: UploadInput): Promise<Creation>;
   /** Advisory pre-flight dedup: does a creation with this MD5 already exist
    *  (optionally within one folder)? Saves the full upload round-trip; the
-   *  upload itself still re-checks, so treat a `false` as a hint, not a lock. */
+   *  upload itself still re-checks, so treat a `false` as a hint, not a lock. Scope `read`. */
   checkDuplicate(md5: string, folderId?: string, signal?: AbortSignal): Promise<DuplicateCheck>;
 }
 
@@ -39,7 +42,6 @@ export function createUploads(http: Http): UploadsNamespace {
 
     async checkDuplicate(md5: string, folderId?: string, signal?: AbortSignal): Promise<DuplicateCheck> {
       return http.request('GET', '/v1/uploads/check-duplicate', {
-        idempotent: true,
         signal,
         query: { md5, folderId },
       });
@@ -58,8 +60,9 @@ async function send(http: Http, input: UploadInput): Promise<Creation> {
   if (input.sceneDescription === true) form.append('sceneDescription', 'true');
   // Uploads carry the file AND wait for the server-side moderation pass —
   // give them a 3-minute floor so a large mp4 on a slow uplink doesn't
-  // trip the default 60s budget and orphan a server-side creation.
-  const raw = await http.request<any>('POST', '/v1/uploads', { form, idempotent: false, signal: input.signal, timeoutMs: 180_000 });
+  // trip the default 60s budget and orphan a server-side creation. A longer
+  // client `timeoutMs` still wins.
+  const raw = await http.request<any>('POST', '/v1/uploads', { form, signal: input.signal, minTimeoutMs: 180_000 });
   return normalizeCreation(raw, http.baseUrl);
 }
 
@@ -81,7 +84,7 @@ async function toBlob(input: UploadInput): Promise<{ blob: Blob; filename: strin
     bytes = new Uint8Array(input.data);
   } else if (typeof Blob !== 'undefined' && input.data instanceof Blob) {
     const ct = input.contentType || input.data.type || mimeFromFilename(filename);
-    return { blob: input.data.type ? input.data : new Blob([input.data], { type: ct }), filename: filename || 'upload.' + extOf(ct) };
+    return { blob: input.data.type ? input.data : new Blob([input.data], { type: ct }), filename: filename || 'upload.' + extFromContentType(ct) };
   } else if (input.base64) {
     bytes = decodeBase64(input.base64.replace(/^data:[^;]+;base64,/, ''));
   }
@@ -89,13 +92,8 @@ async function toBlob(input: UploadInput): Promise<{ blob: Blob; filename: strin
   if (!bytes) throw new ApiError('NO_INPUT', 0, 'Provide one of: path, data, or base64.');
 
   const contentType = input.contentType || mimeFromFilename(filename);
-  const name = filename || 'upload.' + extOf(contentType);
+  const name = filename || 'upload.' + extFromContentType(contentType);
   return { blob: new Blob([bytes], { type: contentType }), filename: name };
-}
-
-function extOf(ct: string): string {
-  const m = ct.split('/')[1];
-  return m ? m.replace('jpeg', 'jpg') : 'bin';
 }
 
 function decodeBase64(b64: string): Uint8Array {

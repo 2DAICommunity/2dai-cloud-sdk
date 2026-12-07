@@ -75,9 +75,11 @@ export class Client {
     return this.http.baseUrl;
   }
 
-  /** `GET /v1/me` — your account, credit, tier, and the calling key's context. */
+  /** `GET /v1/me` — your account, credit, tier, and the calling key's context: what each model channel takes
+   *  (`channels`), the presets and lengths you may submit, your links. `studio` is only sent to a key with the
+   *  `studio` scope and no key policy. Scope `read`; never refused for a policy key. */
   me(signal?: AbortSignal): Promise<Account> {
-    return this.http.request<Account>('GET', '/v1/me', { idempotent: true, signal });
+    return this.http.request<Account>('GET', '/v1/me', { signal });
   }
 
   /** Shortcut for `cdn.download` — image or video bytes, or a file on disk. */

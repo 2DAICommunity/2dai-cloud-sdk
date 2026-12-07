@@ -34,23 +34,16 @@ export function createItemFolders<F, D>(http: Http, base: '/v1/chats/folders' | 
   const path = (id: string) => `${base}/${encodeURIComponent(id)}`;
   return {
     async list(signal) {
-      const raw = await http.request<any>('GET', base, { idempotent: true, signal });
+      const raw = await http.request<any>('GET', base, { signal });
       return { folders: Array.isArray(raw?.folders) ? raw.folders : [], max: typeof raw?.max === 'number' ? raw.max : 100 };
     },
-    async create(input, signal) {
-      const raw = await http.request<{ folder: F }>('POST', base, { json: { title: input.title, color: input.color }, idempotent: false, signal });
-      return raw.folder;
-    },
+    create: async (input, signal) =>
+      http.request<{ folder: F }>('POST', base, { json: { title: input.title, color: input.color }, signal }).then((r) => r.folder),
     async reorder(ids, signal) {
-      const raw = await http.request<{ folders: F[] }>('POST', `${base}/order`, { json: { [orderKey]: ids }, idempotent: false, signal });
+      const raw = await http.request<{ folders: F[] }>('POST', `${base}/order`, { json: { [orderKey]: ids }, signal });
       return Array.isArray(raw?.folders) ? raw.folders : [];
     },
-    async update(id, patch, signal) {
-      const raw = await http.request<{ folder: F }>('PATCH', path(id), { json: patch, idempotent: false, signal });
-      return raw.folder;
-    },
-    delete(id, opts) {
-      return http.request<D>('DELETE', path(id), { query: { items: opts?.items }, idempotent: false, signal: opts?.signal });
-    },
+    update: async (id, patch, signal) => http.request<{ folder: F }>('PATCH', path(id), { json: patch, signal }).then((r) => r.folder),
+    delete: async (id, opts) => http.request<D>('DELETE', path(id), { query: { items: opts?.items }, signal: opts?.signal }),
   };
 }

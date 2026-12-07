@@ -6,7 +6,7 @@ import type { Http } from './http';
 import type { StatsGenerations, StatsOverview, StatsTop } from './types';
 
 export interface StatsGenerationsOptions {
-  /** Window in days — 30 (default) or 90 (anything else is a 400). */
+  /** Window in days — 30 (default) or 90 (anything else is a 400 `INVALID_DAYS`). */
   days?: 30 | 90;
   signal?: AbortSignal;
 }
@@ -26,17 +26,8 @@ export interface StatsNamespace {
 
 export function createStats(http: Http): StatsNamespace {
   return {
-    overview: (signal) =>
-      http.request('GET', '/v1/stats/overview', { idempotent: true, signal }),
-
-    generations: (opts = {}) =>
-      http.request('GET', '/v1/stats/generations', {
-        idempotent: true,
-        signal: opts.signal,
-        query: { days: opts.days },
-      }),
-
-    top: (signal) =>
-      http.request('GET', '/v1/stats/top', { idempotent: true, signal }),
+    overview: (signal) => http.request('GET', '/v1/stats/overview', { signal }),
+    generations: (opts = {}) => http.request('GET', '/v1/stats/generations', { signal: opts.signal, query: { days: opts.days } }),
+    top: (signal) => http.request('GET', '/v1/stats/top', { signal }),
   };
 }

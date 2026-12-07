@@ -2,8 +2,9 @@
 // with `read` to look and quote, `manage` to organise, `generate` to run and to turn tasks on (it spends). Nothing
 // here creates, duplicates or edits a workflow graph, and the raw graph is never sent.
 
-import { ApiError, TimeoutError } from './errors';
+import { boolParam, flagParam } from './internal';
 import { createItemFolders, type WorkflowFoldersNamespace } from './item-folders';
+import { waitUntil } from './wait';
 import type { Http } from './http';
 import type {
   StudioQuote,
@@ -65,7 +66,8 @@ export interface StudioRunsNamespace {
   /** Recent runs, newest first. Scope `studio` + `read`. */
   list(opts?: StudioRunListOptions): Promise<StudioRunPage>;
   /** Poll until the run ends (`active: false`). Resolves on any end status — inspect `status`. Default deadline 30
-   *  min, then `TimeoutError` (with `runId`) while the run keeps going. */
+   *  min, then `TimeoutError` (with `runId`) while the run keeps going. A read that fails for a moment (network, 429,
+   *  5xx) is retried at the next tick. Scope `studio` + `read`. */
   waitFor(runId: string, opts?: WaitOptions): Promise<StudioRun>;
   /** Stop after the current step; queued steps are refunded. 409 `NOT_ACTIVE` on an ended run. Scope `studio` +
    *  `generate`. */
@@ -102,27 +104,26 @@ export interface StudioNamespace {
 /** Default deadline of `studio.runs.waitFor`: a run chains several generations, video ones included. */
 export const STUDIO_RUN_WAIT_TIMEOUT_MS = 1_800_000;
 
-const bool = (v: boolean | undefined) => (v === undefined ? undefined : v ? 'true' : 'false');
-
 export function createStudio(http: Http): StudioNamespace {
   const wf = (id: string) => `/v1/studio/workflows/${encodeURIComponent(id)}`;
   const run = (id: string) => `/v1/studio/runs/${encodeURIComponent(id)}`;
   const task = (id: string) => `/v1/studio/tasks/${encodeURIComponent(id)}`;
+  const workflowOf = (p: Promise<{ workflow: StudioWorkflow }>) => p.then((r) => r.workflow);
+  const runOf = (p: Promise<{ run: StudioRun }>) => p.then((r) => r.run);
+  const taskOf = (p: Promise<{ task: StudioTask }>) => p.then((r) => r.task);
 
-  const getRun = (runId: string, signal?: AbortSignal) =>
-    http.request<StudioRunRead>('GET', run(runId), { idempotent: true, signal });
+  const getRun = (runId: string, signal?: AbortSignal) => http.request<StudioRunRead>('GET', run(runId), { signal });
 
   const workflows: StudioWorkflowsNamespace = {
     async list(opts = {}) {
       const raw = await http.request<Omit<StudioWorkflowPage, 'hasMore'>>('GET', '/v1/studio/workflows', {
-        idempotent: true,
         signal: opts.signal,
         query: {
           workflowFolderId: opts.workflowFolderId,
-          favorite: bool(opts.favorite),
+          favorite: boolParam(opts.favorite),
           q: opts.search,
           sort: opts.sort,
-          trashed: opts.trashed ? 'true' : undefined,
+          trashed: flagParam(opts.trashed, 'true'),
           limit: opts.limit,
           page: opts.page,
         },
@@ -132,125 +133,60 @@ export function createStudio(http: Http): StudioNamespace {
       const limit = raw?.limit ?? list.length;
       return { ...raw, workflows: list, hasMore: page * limit < (raw?.total ?? 0) };
     },
-    get(workflowId, signal) {
-      return http.request<StudioWorkflowDetail>('GET', wf(workflowId), { idempotent: true, signal });
-    },
-    async update(workflowId, patch, signal) {
-      const raw = await http.request<{ workflow: StudioWorkflow }>('PATCH', wf(workflowId), { json: patch, idempotent: false, signal });
-      return raw.workflow;
-    },
-    async move(workflowId, workflowFolderId, signal) {
-      const raw = await http.request<{ workflow: StudioWorkflow }>('POST', `${wf(workflowId)}/move`, {
-        json: { workflowFolderId: workflowFolderId ?? 'none' },
-        idempotent: false,
-        signal,
-      });
-      return raw.workflow;
-    },
-    async trash(workflowId, signal) {
-      const raw = await http.request<{ workflow: StudioWorkflow }>('POST', `${wf(workflowId)}/trash`, { idempotent: false, signal });
-      return raw.workflow;
-    },
-    async restore(workflowId, signal) {
-      const raw = await http.request<{ workflow: StudioWorkflow }>('POST', `${wf(workflowId)}/restore`, { idempotent: false, signal });
-      return raw.workflow;
-    },
-    delete(workflowId, signal) {
-      return http.request('DELETE', wf(workflowId), { idempotent: false, signal });
-    },
-    batch(action, workflowIds, signal) {
-      return http.request('POST', '/v1/studio/workflows/batch', { json: { action, workflowIds }, idempotent: false, signal });
-    },
-    emptyTrash(signal) {
-      return http.request('POST', '/v1/studio/workflows/trash/empty', { idempotent: false, signal });
-    },
+    get: async (workflowId, signal) => http.request<StudioWorkflowDetail>('GET', wf(workflowId), { signal }),
+    update: async (workflowId, patch, signal) => workflowOf(http.request('PATCH', wf(workflowId), { json: patch, signal })),
+    move: async (workflowId, workflowFolderId, signal) =>
+      workflowOf(http.request('POST', `${wf(workflowId)}/move`, { json: { workflowFolderId: workflowFolderId ?? 'none' }, signal })),
+    trash: async (workflowId, signal) => workflowOf(http.request('POST', `${wf(workflowId)}/trash`, { signal })),
+    restore: async (workflowId, signal) => workflowOf(http.request('POST', `${wf(workflowId)}/restore`, { signal })),
+    delete: async (workflowId, signal) => http.request('DELETE', wf(workflowId), { signal }),
+    batch: async (action, workflowIds, signal) => http.request('POST', '/v1/studio/workflows/batch', { json: { action, workflowIds }, signal }),
+    emptyTrash: async (signal) => http.request('POST', '/v1/studio/workflows/trash/empty', { signal }),
   };
 
   const runs: StudioRunsNamespace = {
-    async quote(workflowId, params = {}) {
-      const raw = await http.request<{ quote: StudioQuote }>('POST', `${wf(workflowId)}/quote`, {
+    quote: async (workflowId, params = {}) =>
+      http.request<{ quote: StudioQuote }>('POST', `${wf(workflowId)}/quote`, {
         json: { inputs: params.inputs, force: params.force },
         // A quote writes nothing and charges nothing: safe to retry.
         idempotent: true,
         signal: params.signal,
-      });
-      return raw.quote;
-    },
-    async run(workflowId, params = {}) {
-      const raw = await http.request<{ run: StudioRun }>('POST', `${wf(workflowId)}/run`, {
+      }).then((r) => r.quote),
+    run: async (workflowId, params = {}) =>
+      runOf(http.request('POST', `${wf(workflowId)}/run`, {
         json: { inputs: params.inputs, force: params.force, revision: params.revision, maxCostUsd: params.maxCostUsd },
-        idempotent: false,
         signal: params.signal,
-      });
-      return raw.run;
-    },
-    get: getRun,
-    list(opts = {}) {
-      return http.request<StudioRunPage>('GET', '/v1/studio/runs', {
-        idempotent: true,
+      })),
+    get: async (runId, signal) => getRun(runId, signal),
+    list: async (opts = {}) =>
+      http.request<StudioRunPage>('GET', '/v1/studio/runs', {
         signal: opts.signal,
-        query: { workflowId: opts.workflowId, active: opts.active ? 'true' : undefined, limit: opts.limit, before: opts.before },
-      });
-    },
-    async waitFor(runId, opts = {}) {
-      const intervalMs = Math.max(500, opts.intervalMs ?? 3000);
-      const timeoutMs = Math.max(1000, opts.timeoutMs ?? STUDIO_RUN_WAIT_TIMEOUT_MS);
-      const deadline = Date.now() + timeoutMs;
-      for (;;) {
-        if (opts.signal?.aborted) throw new ApiError('ABORTED', 0, 'Wait aborted.', { runId });
-        const { run: r } = await getRun(runId, opts.signal);
-        if (!r.active) return r;
-        if (Date.now() + intervalMs >= deadline) {
-          throw new TimeoutError(`Studio run ${runId} did not end within ${timeoutMs}ms (last status: ${r.status}).`, undefined, { runId });
-        }
-        await sleep(intervalMs, opts.signal);
-      }
-    },
-    async cancel(runId, signal) {
-      const raw = await http.request<{ run: StudioRun }>('POST', `${run(runId)}/cancel`, { idempotent: false, signal });
-      return raw.run;
-    },
-    async resume(runId, opts = {}) {
-      const raw = await http.request<{ run: StudioRun }>('POST', `${run(runId)}/resume`, {
-        json: { maxCostUsd: opts.maxCostUsd },
-        idempotent: false,
+        query: { workflowId: opts.workflowId, active: flagParam(opts.active, 'true'), limit: opts.limit, before: opts.before },
+      }),
+    waitFor: async (runId, opts = {}) =>
+      waitUntil<StudioRun>({
+        read: (signal) => getRun(runId, signal).then((r) => r.run),
+        ended: (r) => !r.active,
+        intervalMs: Math.max(500, opts.intervalMs ?? 3000),
+        timeoutMs: Math.max(1000, opts.timeoutMs ?? STUDIO_RUN_WAIT_TIMEOUT_MS),
         signal: opts.signal,
-      });
-      return raw.run;
-    },
+        ids: { runId },
+        timeoutMessage: (ms, last, failed) =>
+          `Studio run ${runId} did not end within ${ms}ms (last status: ${last?.status ?? 'unknown'}).`
+          + (failed ? ` The last status read failed (${failed.code}).` : ''),
+      }),
+    cancel: async (runId, signal) => runOf(http.request('POST', `${run(runId)}/cancel`, { signal })),
+    resume: async (runId, opts = {}) =>
+      runOf(http.request('POST', `${run(runId)}/resume`, { json: { maxCostUsd: opts.maxCostUsd }, signal: opts.signal })),
   };
 
   const tasks: StudioTasksNamespace = {
-    list(opts = {}) {
-      return http.request<StudioTaskPage>('GET', '/v1/studio/tasks', { idempotent: true, signal: opts.signal, query: { workflowId: opts.workflowId } });
-    },
-    async get(taskId, signal) {
-      const raw = await http.request<{ task: StudioTask }>('GET', task(taskId), { idempotent: true, signal });
-      return raw.task;
-    },
-    async create(params, signal) {
-      const raw = await http.request<{ task: StudioTask }>('POST', '/v1/studio/tasks', { json: params, idempotent: false, signal });
-      return raw.task;
-    },
-    async update(taskId, patch, signal) {
-      const raw = await http.request<{ task: StudioTask }>('PATCH', task(taskId), { json: patch, idempotent: false, signal });
-      return raw.task;
-    },
-    delete(taskId, signal) {
-      return http.request('DELETE', task(taskId), { idempotent: false, signal });
-    },
+    list: async (opts = {}) => http.request<StudioTaskPage>('GET', '/v1/studio/tasks', { signal: opts.signal, query: { workflowId: opts.workflowId } }),
+    get: async (taskId, signal) => taskOf(http.request('GET', task(taskId), { signal })),
+    create: async (params, signal) => taskOf(http.request('POST', '/v1/studio/tasks', { json: params, signal })),
+    update: async (taskId, patch, signal) => taskOf(http.request('PATCH', task(taskId), { json: patch, signal })),
+    delete: async (taskId, signal) => http.request('DELETE', task(taskId), { signal }),
   };
 
   return { workflows, runs, tasks, folders: createItemFolders(http, '/v1/studio/folders') };
-}
-
-function sleep(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    const onAbort = () => { clearTimeout(t); resolve(); };
-    const t = setTimeout(() => {
-      if (signal) signal.removeEventListener('abort', onAbort);
-      resolve();
-    }, ms);
-    if (signal) signal.addEventListener('abort', onAbort, { once: true });
-  });
 }

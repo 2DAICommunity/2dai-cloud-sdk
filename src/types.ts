@@ -242,6 +242,15 @@ export interface QueueState {
    *  it gives the elapsed render time of a long clip. */
   startedAt?: string;
   completedAt?: string;
+  /** The finished creation, as `creations.get` returns it: only on a `completed` job whose creation is still yours
+   *  (trashed included, not deleted), from servers that send it (2.15.7+). */
+  creation?: Creation;
+}
+
+/** `queue.getMany`: the jobs found, in the order asked, and the ids that are unknown or not yours. */
+export interface QueueBatch {
+  items: QueueState[];
+  missing: string[];
 }
 
 /** A creation row (from `list`, `get`, or an enriched generation result). */
@@ -370,9 +379,35 @@ export interface FolderGroup {
   title: string;
   sortIndex?: number;
   collapsed?: boolean;
+  /** The group's colour; absent when it has none (servers before 2.15.7 never send it). */
+  color?: FolderColor;
   createdAt?: string;
   updatedAt?: string;
 }
+
+/** `folders.groups.create` with a colour. */
+export interface FolderGroupInput {
+  /** 1..40 characters (400 `INVALID_TITLE`). */
+  title: string;
+  /** Default: the next colour of the rotation. Another value than the palette: 400 `INVALID_COLOR`. */
+  color?: FolderColor;
+}
+
+/** `folders.groups.update`: at least one field (400 `NO_UPDATES`). */
+export interface FolderGroupPatch {
+  title?: string;
+  color?: FolderColor;
+}
+
+/** `folders.groups.list` options. */
+export interface FolderGroupListOptions {
+  /** Default `index` (the sidebar's drag order, then title). */
+  sort?: FolderSort;
+  signal?: AbortSignal;
+}
+
+/** `folders.groups.list` took a bare `AbortSignal` before it had options; both forms work. */
+export type FolderGroupListArg = AbortSignal | FolderGroupListOptions;
 
 /** A creation id, or any object carrying one (Creation / QueueState / result). */
 export type CreationRef = string | { creationId?: string };
@@ -436,7 +471,8 @@ export interface ImageParams {
    *  (`me().channels.image.<channel>.refs.max`; 6 on the Gen8 image engine). The cap is strict — 400 `TOO_MANY_REFS` (`max`, `got`) before any charge. Each reference adds a
    *  surcharge. */
   refCreationIds?: string[];
-  /** Idempotency token, hex `[0-9a-f]{1,64}`. Omitted: the server de-duplicates an identical submit within ~5 s by itself. */
+  /** Idempotency token, hex `[0-9a-f]{1,64}`. Omitted: the server de-duplicates an identical submit within ~5 s by itself.
+   *  A repeat answers 409 `IDEMPOTENT_RETRY` with the first job's `queueId`; a waiting call follows that job. */
   clientToken?: string;
   /** Official bot integrations only — see {@link TelegramAuthor}. */
   telegramUser?: TelegramAuthor;
@@ -479,6 +515,8 @@ export interface ArtisticStyle {
   title: string;
   /** Short public line shown under the style in the studio's picker. */
   blurb?: string;
+  /** The creation shown as the vignette (the style's poster, or any image of the style). */
+  thumbnailCreationId?: string;
   /** Vignette file id — fetch its bytes with `cdn.fetch` / `cdn.url`. */
   thumbnailCdnId?: string;
   thumbnailCdnExt?: string;
@@ -570,28 +608,44 @@ export interface VideoParams {
   telegramUser?: TelegramAuthor;
 }
 
+/** `generate.similar` options. */
+export interface SimilarOptions extends SubmitOptions {
+  /** Idempotency token, hex `[0-9a-f]{1,64}`, as on the other `generate.*` methods: a second submit with the same
+   *  token while the first job exists is not charged again (409 `IDEMPOTENT_RETRY`; a waiting call follows the first
+   *  job instead). Honoured by servers 2.15.7+; older ones ignore it on this route. */
+  clientToken?: string;
+  /** Official bot integrations only — see {@link TelegramAuthor}. */
+  telegramUser?: TelegramAuthor;
+}
+
 export interface SubmitOptions {
   /** Poll to completion and return the finished creation (default true). */
   wait?: boolean;
   /** Poll interval in ms (default 2000). */
   intervalMs?: number;
-  /** Give-up deadline in ms (default 300000; 1200000 for a video job). Past it the SDK throws `TimeoutError` with the
-   *  `queueId` while the job keeps running and stays charged: collect it with `queue.waitFor`, never re-submit. */
+  /** Give-up deadline in ms (default 300000; 1200000 for a video job). A status read that fails for a moment
+   *  (network, 429, 5xx) is retried until then. Past it the SDK throws `TimeoutError` with the `queueId` while the
+   *  job keeps running and stays charged: collect it with `queue.waitFor`, never re-submit. */
   timeoutMs?: number;
+  /** Aborts the submit, or the wait once submitted (`ABORTED`, with `queueId` when the job exists). */
   signal?: AbortSignal;
 }
 
+/** `queue.waitFor` / `studio.runs.waitFor`. */
 export interface WaitOptions {
+  /** Poll interval in ms (default 2000, at least 250; a Studio run: 3000, at least 500). */
   intervalMs?: number;
+  /** Give-up deadline in ms (a generation: 5 min, 20 min for a clip; a Studio run: 30 min). */
   timeoutMs?: number;
   signal?: AbortSignal;
 }
 
 /** Activity lenses — the studio's fixed collections. Same membership rules
- *  as the dashboard sidebar. */
+ *  as the dashboard sidebar. `tg` = made through the official Telegram bot; `communityuploads` /
+ *  `communitycreations` = what members of your community bot uploaded / generated with your key. */
 export type CreationActivity =
   | 'all' | 'history' | 'uploaded' | 'likes' | 'public' | 'trash'
-  | 'sdk' | 'mcp' | 'portfolio';
+  | 'sdk' | 'mcp' | 'tg' | 'portfolio' | 'communityuploads' | 'communitycreations';
 
 /** Ordering for `creations.list`. Default is newest first; only that primary
  *  ordering emits a `nextBeforeDate` cursor. */
@@ -641,7 +695,7 @@ export interface CreationFilterOptions {
   /** Only creations at/before this date (ISO string or epoch ms). */
   to?: string | number;
   /** Exclude creations already filed into a folder. Only meaningful on the
-   *  history/uploaded/likes/sdk/mcp activity lenses. */
+   *  history/uploaded/likes/sdk/mcp/tg activity lenses. */
   hideFiled?: boolean;
   /** Only creations BUILT FROM this creation — any reference slot or lineage
    *  parent (retry, crop, erase, clone, edit) counts, and the server expands
@@ -737,8 +791,8 @@ export interface BatchResult {
   skipped: number;
 }
 
-/** Ordering for `folders.list`. Same vocabulary the studio uses; `index` is the
- *  drag-reorder order shown in the sidebar. */
+/** Ordering for `folders.list` and `folders.groups.list`. Same vocabulary the studio uses; `index` is the
+ *  drag-reorder order shown in the sidebar. An unknown value is read as `index`. */
 export type FolderSort = 'index' | 'date-desc' | 'date-asc' | 'name-asc' | 'name-desc' | 'update-desc';
 
 /** Pagination for `folders.list` — the same cursor contract as `ListOptions`,
@@ -1020,9 +1074,10 @@ export interface ClientOptions {
   baseUrl?: string;
   /** Injectable fetch (tests / custom agents). Defaults to the global. */
   fetch?: typeof fetch;
-  /** Per-request network timeout in ms (default 60000). */
+  /** Per-request network timeout in ms (default 60000; an upload gets at least 180000). */
   timeoutMs?: number;
-  /** Retry cap for idempotent GETs on 429/5xx (default 2). */
+  /** Retries of a read (every GET, and a Studio quote) on 429 / 5xx / network errors, with backoff and
+   *  `Retry-After` (default 2). A write — a generation submit above all — is never sent twice. */
   maxRetries?: number;
   /** Which official 2DAI integration this client runs inside (default `'sdk'`).
    *

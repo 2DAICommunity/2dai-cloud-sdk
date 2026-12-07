@@ -1,5 +1,60 @@
 # Changelog
 
+## 3.7.0 (2026-12-06)
+
+A paid generation is never lost while waiting, fewer requests per generation, folder-group colours, simpler
+internals. Additive: every exported name, method, option, field, error class and code of 3.6.0 is unchanged. The
+features marked « server 2.15.7+ » need that API; on an older server they are simply absent.
+
+- **`generate.similar` takes `clientToken`** (new exported `SimilarOptions`), like the other `generate.*` methods: a
+  retry with the same token is not charged again (server 2.15.7+; the server used to drop it on this route).
+- **A duplicate submit follows the first job.** 409 `IDEMPOTENT_RETRY` now carries the first job's `queueId` (only
+  your own; server 2.15.7+). A waiting call (`wait: true`) follows that job and resolves with it — charged once, its
+  `costUsd` and `quality` — instead of throwing; with `wait: false` the `ValidationError` carries it (`err.queueId`).
+- **`queue.getMany(queueIds)`** — up to 50 jobs in one `GET /v1/queue?ids=…` (server 2.15.7+): `{ items, missing }`
+  (new exported `QueueBatch`), `items` in the order asked, `missing` the ids unknown or not yours. 400
+  `QUEUE_IDS_REQUIRED`, `TOO_MANY_QUEUE_IDS` (`max`, `got`), `INVALID_QUEUE_ID` (`queueId`).
+- **`QueueState.creation`** — a completed job carries its creation (exactly `creations.get`) while it is yours (server
+  2.15.7+). A waited generation uses it and skips `GET /v1/creations/:id`; without it the SDK still fetches.
+- **Folder groups**: `FolderGroup.color`; `folders.groups.create({ title, color })` (a bare title still works),
+  new `folders.groups.update(groupId, { title?, color? })`, `folders.groups.list({ sort })` (a bare `AbortSignal`
+  still works); palette violet, indigo, blue, sky, teal, green, amber, orange, pink, red (else 400 `INVALID_COLOR`).
+  New exported `FolderGroupInput`, `FolderGroupPatch`, `FolderGroupListOptions`, `FolderGroupListArg`. `FolderSort`
+  documents an unknown value as `index`.
+- **`QualityPreset` is exported** (the presets of `me().qualities` / `me().channels`).
+- Server contracts now documented: a policy key on a `finance` route gets `KeyPolicyForbiddenError` (was
+  `ScopeError`); every `MISSING_SCOPE` carries `requiredScopes`; 409 `CLONE_NOT_PUBLISHABLE` on `creations.publish`
+  (a `ValidationError`, like the other publish refusals); `NOT_IN_TRASH` is 409 everywhere (a Studio purge race used
+  to answer 404). Default messages added for the new codes.
+- **Fix — a failed status read no longer drops a paid job.** `generate.*({ wait: true })`, `queue.waitFor` and
+  `studio.runs.waitFor` used to throw at the first status read that failed past the transport's own retries — a 429
+  (the IP throttle answers an empty 429 with no `Retry-After`), a 5xx, a network drop, an API restart — and the error
+  of a waited generation carried no `queueId`, so a generation that was accepted and charged could not be found again
+  (a caller re-submitting it paid twice). The wait now reads again at the next tick until its deadline, then throws
+  `TimeoutError` with the `queueId` / `runId`. Errors that are not transient (a key without `read`, a revoked key,
+  404, a caller abort mid-read) still throw at once, now with the job's id in `details`.
+- **`ApiError.queueId`** (new getter, on every error class): the generation an error is about. Set on every error a
+  waiting call throws once the submit was accepted, and on `IDEMPOTENT_RETRY`; `GenerationFailedError.queueId` is
+  unchanged.
+- **Retries**: every GET is retried on 429 / 5xx / network errors (as before), now including
+  `artisticStyles.list`, which was the only read sent once. Writes are still sent once; the Studio quote (a POST that
+  writes nothing) is still retried.
+- **Uploads**: the 3-minute upload timeout is now a floor: a client `timeoutMs` above it applies to uploads too (it
+  was cut at 180 s). An MP3 sent as bytes without a `filename` is named `upload.mp3` (was `upload.mpeg`; the server
+  reads the MIME type, the name only labels the file).
+- **Types, matching the server**: `CreationActivity` gains `'tg'` (made through the official Telegram bot),
+  `'communityuploads'` and `'communitycreations'` (your community bot's members), which `/v1/creations` already
+  accepted; `creations.move` returns `previousFolderId` (the server already sent it, to undo a move);
+  `ArtisticStyle.thumbnailCreationId`.
+- `normalizeQueue` no longer throws a `TypeError` on an empty status answer.
+- Default error messages for `AUTH_UNAVAILABLE`, `IDEMPOTENT_RETRY`, `NOT_PENDING` and `KEY_POLICY_TOOL` when the
+  server sends none.
+- Internals: one wait loop for generations and Studio runs (`wait.ts`), one request path for JSON and bytes, the
+  retry rule derived from the method (GET = retried) instead of a flag on each call, shared query helpers; no
+  behaviour change beyond the points above (a retry-policy test pins every method).
+- JSDoc: the scope and the main refusals of each method; README « Generating » shows how to collect a job from
+  `err.queueId`; wiki pages aligned with the server.
+
 ## 3.6.0 (2026-12-02)
 
 TIXI chats and AI Pro Studio by API key, and the default API address moves to `https://api.2dai.io`. Additive: every

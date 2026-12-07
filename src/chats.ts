@@ -2,7 +2,7 @@
 // and read, with `manage` to rename, file, trash, restore and delete. Nothing here writes a message, creates or
 // branches a chat, or changes its mode / NSFW setting; a read writes nothing.
 
-import { absoluteUrl } from './internal';
+import { absoluteUrl, boolParam, flagParam } from './internal';
 import { createItemFolders, type ChatFoldersNamespace } from './item-folders';
 import type { Http } from './http';
 import type { Chat, ChatListOptions, ChatPage, ChatPatch, ChatPurgeOptions, ChatReadOptions, ChatThread } from './types';
@@ -38,8 +38,6 @@ export interface ChatsNamespace {
   readonly folders: ChatFoldersNamespace;
 }
 
-const bool = (v: boolean | undefined) => (v === undefined ? undefined : v ? 'true' : 'false');
-
 /** Results' `downloadUrl` come relative (`/cdn/file/<cdnId>`); the SDK makes them absolute, like `Creation.downloadUrl`. */
 function absoluteResults(thread: ChatThread, baseUrl: string): ChatThread {
   for (const m of Array.isArray(thread?.messages) ? thread.messages : []) {
@@ -52,18 +50,18 @@ function absoluteResults(thread: ChatThread, baseUrl: string): ChatThread {
 
 export function createChats(http: Http): ChatsNamespace {
   const path = (chatId: string) => `/v1/chats/${encodeURIComponent(chatId)}`;
+  const chatOf = (p: Promise<{ chat: Chat }>) => p.then((r) => r.chat);
   return {
     async list(opts = {}) {
       const raw = await http.request<ChatPage>('GET', '/v1/chats', {
-        idempotent: true,
         signal: opts.signal,
         query: {
           search: opts.search,
           chatFolderId: opts.chatFolderId,
-          favorite: bool(opts.favorite),
+          favorite: boolParam(opts.favorite),
           mode: opts.mode,
-          excludeNsfw: opts.excludeNsfw ? 'true' : undefined,
-          trashed: opts.trashed ? 'true' : undefined,
+          excludeNsfw: flagParam(opts.excludeNsfw, 'true'),
+          trashed: flagParam(opts.trashed, 'true'),
           sort: opts.sort,
           limit: opts.limit,
           page: opts.page,
@@ -73,43 +71,21 @@ export function createChats(http: Http): ChatsNamespace {
     },
     async get(chatId, opts = {}) {
       const raw = await http.request<ChatThread>('GET', path(chatId), {
-        idempotent: true,
         signal: opts.signal,
         query: { before: opts.before, from: opts.from, limit: opts.limit, maxChars: opts.maxChars },
       });
       return absoluteResults(raw, http.baseUrl);
     },
-    async update(chatId, patch, signal) {
-      const raw = await http.request<{ chat: Chat }>('PATCH', path(chatId), { json: patch, idempotent: false, signal });
-      return raw.chat;
-    },
-    move(chatId, chatFolderId, signal) {
-      return http.request('POST', `${path(chatId)}/move`, { json: { chatFolderId: chatFolderId ?? 'none' }, idempotent: false, signal });
-    },
-    async trash(chatId, signal) {
-      const raw = await http.request<{ chat: Chat }>('POST', `${path(chatId)}/trash`, { idempotent: false, signal });
-      return raw.chat;
-    },
-    async restore(chatId, signal) {
-      const raw = await http.request<{ chat: Chat }>('POST', `${path(chatId)}/restore`, { idempotent: false, signal });
-      return raw.chat;
-    },
-    delete(chatId, signal) {
-      return http.request('DELETE', path(chatId), { idempotent: false, signal });
-    },
-    restoreMany(chatIds, signal) {
-      return http.request('POST', '/v1/chats/trash/restore', { json: { chatIds }, idempotent: false, signal });
-    },
-    purge(opts) {
-      return http.request('POST', '/v1/chats/trash/purge', {
-        json: { chatIds: opts.chatIds, olderThanDays: opts.olderThanDays },
-        idempotent: false,
-        signal: opts.signal,
-      });
-    },
-    emptyTrash(signal) {
-      return http.request('POST', '/v1/chats/trash/empty', { idempotent: false, signal });
-    },
+    update: async (chatId, patch, signal) => chatOf(http.request('PATCH', path(chatId), { json: patch, signal })),
+    move: async (chatId, chatFolderId, signal) =>
+      http.request('POST', `${path(chatId)}/move`, { json: { chatFolderId: chatFolderId ?? 'none' }, signal }),
+    trash: async (chatId, signal) => chatOf(http.request('POST', `${path(chatId)}/trash`, { signal })),
+    restore: async (chatId, signal) => chatOf(http.request('POST', `${path(chatId)}/restore`, { signal })),
+    delete: async (chatId, signal) => http.request('DELETE', path(chatId), { signal }),
+    restoreMany: async (chatIds, signal) => http.request('POST', '/v1/chats/trash/restore', { json: { chatIds }, signal }),
+    purge: async (opts) =>
+      http.request('POST', '/v1/chats/trash/purge', { json: { chatIds: opts.chatIds, olderThanDays: opts.olderThanDays }, signal: opts.signal }),
+    emptyTrash: async (signal) => http.request('POST', '/v1/chats/trash/empty', { signal }),
     folders: createItemFolders(http, '/v1/chats/folders'),
   };
 }

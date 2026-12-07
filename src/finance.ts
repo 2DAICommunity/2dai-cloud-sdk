@@ -2,7 +2,8 @@
 // scope. The machine surface carries no money mutations at all: swaps, locks
 // and withdrawals stay in the dashboard behind their second factors. Most
 // methods need a key minted WITH the opt-in `finance` scope (it is never in
-// the mint defaults); `tiers` and `tokenPrice` only need `read`.
+// the mint defaults) and refuse bot / community / partner keys (403
+// `KEY_POLICY_FORBIDDEN`); `tiers` and `tokenPrice` only need `read`.
 
 import type { Http } from './http';
 import type {
@@ -50,48 +51,16 @@ export interface FinanceNamespace {
 
 export function createFinance(http: Http): FinanceNamespace {
   return {
-    wallet: (signal) =>
-      http.request('GET', '/v1/wallet', { idempotent: true, signal }),
-
-    tier: (signal) =>
-      http.request('GET', '/v1/account/tier', { idempotent: true, signal }),
-
-    lock: (signal) =>
-      http.request('GET', '/v1/wallet/lock', { idempotent: true, signal }),
-
-    transactions: (opts = {}) =>
-      http.request('GET', '/v1/wallet/transactions', {
-        idempotent: true,
-        signal: opts.signal,
-        query: { limit: opts.limit, page: opts.page },
-      }),
-
-    balanceHistory: (opts = {}) =>
-      http.request('GET', '/v1/wallet/balance-history', {
-        idempotent: true,
-        signal: opts.signal,
-        query: { limit: opts.limit },
-      }),
-
-    creditHistory: (opts = {}) =>
-      http.request('GET', '/v1/wallet/credit-history', {
-        idempotent: true,
-        signal: opts.signal,
-        query: { limit: opts.limit },
-      }),
-
-    creditSources: (opts = {}) =>
-      http.request('GET', '/v1/wallet/credit/sources', {
-        idempotent: true,
-        signal: opts.signal,
-        query: { days: opts.days },
-      }),
-
-    tokenPrice: (signal) =>
-      http.request('GET', '/v1/token/price', { idempotent: true, signal }),
-
+    wallet: (signal) => http.request('GET', '/v1/wallet', { signal }),
+    tier: (signal) => http.request('GET', '/v1/account/tier', { signal }),
+    lock: (signal) => http.request('GET', '/v1/wallet/lock', { signal }),
+    transactions: (opts = {}) => http.request('GET', '/v1/wallet/transactions', { signal: opts.signal, query: { limit: opts.limit, page: opts.page } }),
+    balanceHistory: (opts = {}) => http.request('GET', '/v1/wallet/balance-history', { signal: opts.signal, query: { limit: opts.limit } }),
+    creditHistory: (opts = {}) => http.request('GET', '/v1/wallet/credit-history', { signal: opts.signal, query: { limit: opts.limit } }),
+    creditSources: (opts = {}) => http.request('GET', '/v1/wallet/credit/sources', { signal: opts.signal, query: { days: opts.days } }),
+    tokenPrice: (signal) => http.request('GET', '/v1/token/price', { signal }),
     tiers: async (signal) => {
-      const raw = await http.request<{ tiers: TierInfo[] }>('GET', '/v1/tiers', { idempotent: true, signal });
+      const raw = await http.request<{ tiers: TierInfo[] }>('GET', '/v1/tiers', { signal });
       return Array.isArray(raw?.tiers) ? raw.tiers : [];
     },
   };

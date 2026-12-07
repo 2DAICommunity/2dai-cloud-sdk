@@ -5,7 +5,7 @@ import type { ArtisticStyle } from './types';
 
 export interface ArtisticStylesNamespace {
   /** Every artistic style currently available, with a vignette and a short blurb.
-   *  Pass an `artisticStyleId` to `generate.artisticStyle`, or omit it for `'auto'`. */
+   *  Pass an `artisticStyleId` to `generate.artisticStyle`, or omit it for `'auto'`. Scope `read`. */
   list(signal?: AbortSignal): Promise<ArtisticStyle[]>;
 }
 
@@ -24,6 +24,7 @@ function normalizeArtisticStyle(raw: any): ArtisticStyle {
     artisticStyleId: raw?.id ?? raw?.artisticStyleId,
     title: raw?.title ?? '',
     blurb: raw?.blurb ?? undefined,
+    thumbnailCreationId: raw?.thumbnailCreationId ?? undefined,
     thumbnailCdnId: raw?.thumbnailCdnId ?? undefined,
     thumbnailCdnExt: raw?.thumbnailCdnExt ?? undefined,
     raw,

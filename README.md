@@ -61,7 +61,24 @@ await client.download(gen, { savePath: './fox' }); // → ./fox.jpg
 
 `generate.*` submits to an async queue. By default it **polls to completion** and
 returns the finished `GenerationResult`. Pass `{ wait: false }` to get the queue
-ticket immediately and poll yourself.
+ticket immediately and poll yourself. Submitting needs the `generate` scope; waiting reads the queue, so it needs
+`read` too.
+
+The charge happens when the server accepts the submit, so the SDK never loses a paid job: a status read that fails
+for a moment (network, 429, 5xx) is simply read again until the deadline, and once the submit is accepted every error
+— a `TimeoutError` at the deadline included — carries the job's `queueId`. Collect it, never submit again:
+
+```ts
+import { ApiError } from '2dai-cloud-sdk';
+
+try {
+  await client.generate.image({ prompt: 'a red origami fox' });
+} catch (err) {
+  if (err instanceof ApiError && err.queueId) {
+    const state = await client.queue.waitFor(err.queueId);   // the paid job, still yours
+  }
+}
+```
 
 ```ts
 // One-shot (default): resolves when the image is ready.
@@ -88,6 +105,13 @@ const poster = await client.generate.image({
 // Non-blocking: get a ticket now, poll later.
 const { queueId } = await client.generate.image({ prompt: '…' }, { wait: false });
 const state = await client.queue.waitFor(queueId, { timeoutMs: 300_000 });
+state.creation;   // a completed job carries its creation (server 2.15.7+)
+
+// Several jobs in one request (≤ 50): items in the order asked, missing = unknown or not yours.
+const { items, missing } = await client.queue.getMany([queueId, otherQueueId]);
+
+// Re-run a stored creation; a hex clientToken makes a retry safe (a repeat is not charged again).
+const again = await client.generate.similar(gen, { clientToken: 'a1b2c3d4' });
 
 // Reference tools (character-ref / style-transfer / smart-edit), on the Gen8 image engine:
 const ref = await client.generate.imageWithRefs({
@@ -216,7 +240,7 @@ Organise your library from code — folders, moving, trash, publishing (scopes:
 ```ts
 const folder = await client.folders.create({ title: 'Brand assets' });
 await client.creations.move(gen, folder.folderId);   // or move(gen, 'root')
-await client.creations.publish(gen);                 // generated work only
+await client.creations.publish(gen);                 // your generated work only (409 UPLOADED_ / NSFW_ / CLONE_NOT_PUBLISHABLE)
 await client.creations.trash(gen);                   // reversible
 await client.creations.restore(gen);
 await client.creations.trash(gen); await client.creations.delete(gen); // permanent (trash first)
@@ -231,7 +255,7 @@ or a folder shared with you), plus filters that compose with any of them.
 
 ```ts
 await client.creations.list({ folderId: folder.folderId });   // or 'root', or { trashed: true }
-await client.creations.list({ activity: 'uploaded' });        // all|history|uploaded|likes|public|trash|sdk|mcp|portfolio
+await client.creations.list({ activity: 'uploaded' });        // all|history|uploaded|likes|public|trash|sdk|mcp|tg|portfolio|communityuploads|communitycreations
 await client.creations.list({ smart: 'faces' });              // faces|videos|crop|alpha|favorites
 
 // Filters compose with any lens: whole-word search (trailing * = prefix),
@@ -248,7 +272,8 @@ const feed = await client.creations.feed({ limit: 48 });
 
 Paginate with `nextBeforeDate` (limit 1..100) or 1-based `page`. Rows carry
 `description`, `folderId`, `inTrash`, `isPublicShared`, `likes`, `isLiked`
-and more. Details:
+and more. `tg` lists what you made through the official Telegram bot; `communityuploads` /
+`communitycreations` what the members of your community bot uploaded / generated with your key. Details:
 [Cloud Drive](https://github.com/2DAICommunity/2dai-cloud-sdk/wiki/Cloud-Drive).
 
 ## Organising
@@ -258,8 +283,10 @@ await client.creations.like(gen, true);              // idempotent SET, retry-sa
 await client.creations.batch('trash', ids);          // bulk trash/untrash/delete, ≤1000 ids
 await client.creations.reorder([id1, id2, id3]);     // stamp drag-reorder order
 
-// Sidebar folder groups + folder metadata:
-const group = await client.folders.groups.create('Client work');
+// Sidebar folder groups (with a colour) + folder metadata:
+const group = await client.folders.groups.create({ title: 'Client work', color: 'teal' });   // or just a title
+await client.folders.groups.update(group.groupId, { color: 'amber' });
+const groups = await client.folders.groups.list({ sort: 'name-asc' });
 await client.folders.update(folder.folderId, {
   groupId: group.groupId,            // null detaches
   posterCreationId: gen.creationId,  // null clears
@@ -267,7 +294,9 @@ await client.folders.update(folder.folderId, {
 });
 ```
 
-Deleting a group only detaches its folders — nothing else is deleted.
+Deleting a group only detaches its folders — nothing else is deleted. Colours: violet, indigo, blue, sky, teal, green,
+amber, orange, pink, red. Sorts (`folders.list`, `folders.groups.list`): `index`, `date-desc`, `date-asc`,
+`name-asc`, `name-desc`, `update-desc`.
 
 ## Account & history
 
@@ -368,8 +397,8 @@ Also `workflows.update / move / trash / restore / delete / batch / emptyTrash`, 
 `tasks.list / get / update / delete` and `folders`. Depth:
 [Studio](https://github.com/2DAICommunity/2dai-cloud-sdk/wiki/Studio).
 
-Bot, community and partner keys (keys with a policy) are refused on chats, Studio and the `finance` routes
-(`KeyPolicyForbiddenError`, 403 `KEY_POLICY_FORBIDDEN`).
+Bot, community and partner keys (keys with a policy) are refused on chats, Studio and the `finance` routes, whatever
+their scopes (`KeyPolicyForbiddenError`, 403 `KEY_POLICY_FORBIDDEN`).
 
 ## Error handling
 
@@ -388,6 +417,9 @@ try {
   else throw err;
 }
 ```
+
+Once a submit is accepted, every error the wait throws carries `err.queueId` (see [Generating](#generating)): the job
+is still yours and may be charged — collect it with `queue.waitFor`, never submit it again.
 
 Other errors: `AuthError`, `ScopeError`, `TierError`, `QueueLimitError`,
 `RateLimitError`, `ValidationError` (with `DurationError` for 400 `INVALID_DURATION`, whose
@@ -469,9 +501,10 @@ curl https://api.2dai.io/v1/queue/$QUEUE_ID \
 | POST | `/v1/generate/similar` | `generate` | Re-run a stored creation |
 | POST | `/v1/uploads` | `generate` | Upload media (multipart) |
 | GET | `/v1/uploads/check-duplicate` | `read` | md5 pre-flight dedup probe |
-| GET | `/v1/queue/:queueId` | `read` | Poll a generation |
+| GET | `/v1/queue/:queueId` | `read` | Poll a generation (a completed one carries its `creation`) |
+| GET | `/v1/queue?ids=a,b,c` | `read` | Poll up to 50 generations at once |
 | POST | `/v1/queue/:queueId/cancel` | `generate` | Cancel a pending generation (refunds) |
-| GET | `/v1/creations` | `read` | List / search your drive (lenses + filters) |
+| GET | `/v1/creations` | `read` | List / search your drive (lenses + filters); `POST` takes the same params in the body |
 | GET | `/v1/creations/:id` | `read` | One creation, full detail |
 | GET | `/v1/feed` | `read` | The cross-user public feed |
 | POST | `/v1/creations/:id/move` \| `/trash` \| `/restore` \| `/like` | `manage` | Organise |
@@ -505,8 +538,8 @@ the **[REST API reference](https://github.com/2DAICommunity/2dai-cloud-sdk/wiki/
 new Client({
   apiKey: '2dai_sk_…',   // required
   baseUrl,               // default 'https://api.2dai.io' (the old 'https://dapp.2dai.io:444' keeps working)
-  timeoutMs,             // per-request network timeout, default 60000
-  maxRetries,            // idempotent GET retries on 429/5xx, default 2
+  timeoutMs,             // per-request network timeout, default 60000 (an upload gets at least 180000)
+  maxRetries,            // retries of a read (GET, Studio quote) on 429 / 5xx / network errors, default 2
   fetch,                 // inject a custom fetch
   integration,           // 'sdk' (default) | 'mcp' | 'telegram' — official 2DAI integrations
   integrationVersion,    // that integration's own semver, e.g. '1.4.0'
@@ -521,9 +554,10 @@ the official Telegram bot (its video stops at `high`); anything you build report
 `sdk`. `integrationVersion` must be a real `1.2.3`; a malformed value is replaced by
 `0.0.0` rather than omitted, so the token still attributes.
 
-Generation submits are never auto-retried (they may charge); the server itself
-de-duplicates an identical submit within ~5 s (`409 IDEMPOTENT_RETRY`), and a hex
-`clientToken` you pass sets that window explicitly.
+Only reads are retried (every GET, and a Studio quote, which writes nothing), honouring `Retry-After`. Writes are
+sent once: generation submits above all (they may charge). The server itself de-duplicates an identical submit within
+~5 s (`409 IDEMPOTENT_RETRY`, nothing charged twice), and a hex `clientToken` you pass sets that window explicitly.
+That 409 carries the first job's `queueId` (server 2.15.7+): a waiting call follows that job instead of throwing.
 
 ## License
 

@@ -3,7 +3,7 @@
 // unpublish, like, reorder, batch, NSFW tooling).
 
 import { ApiError } from './errors';
-import { extractCreationId, normalizeCreation } from './internal';
+import { extractCreationId, flagParam, normalizeCreation } from './internal';
 import type { Http } from './http';
 import type {
   BatchAction,
@@ -29,45 +29,51 @@ export interface CreationsNamespace {
    *  `smart` collection, or a `sharedFolderId`; plus the cross-cutting
    *  filters (`search`, `sort`, `ratioFilter`, `from`/`to`, `hideFiled`,
    *  `usedRef`, `likeFilter`, `mediaKind`, `blockNsfw`). Paginate with `nextBeforeDate` (newest-first only) or
-   *  `page`. For a random pick use `random()` — `list` always returns a page. */
+   *  `page`. For a random pick use `random()` — `list` always returns a page. Scope `read`. 400
+   *  `CONFLICTING_FILTERS` (two modes), `INVALID_FOLDER_ID`, `INVALID_USED_REF`, `INVALID_LIKE_FILTER`,
+   *  `INVALID_MEDIA_KIND`, `UNKNOWN_ACTIVITY`, `UNKNOWN_SMART_COLLECTION`. */
   list(opts?: ListOptions): Promise<CreationPage>;
   /** ONE uniformly-sampled creation from the filtered collection (or null
    *  when the filter matches nothing). Same filters as `list`, no paging;
    *  images and videos only — the trash and `mediaKind: 'audio'` reject with
-   *  400 `RANDOM_NOT_SUPPORTED`. */
+   *  400 `RANDOM_NOT_SUPPORTED`; 503 `RANDOM_DRAW_UNAVAILABLE` = try again. Scope `read`. */
   random(opts?: RandomOptions): Promise<Creation | null>;
   /** A page of the cross-user public feed, newest-published first. Non-owner
-   *  rows hide prompts; `includeNsfw` opts into flagged rows. */
+   *  rows hide prompts; `includeNsfw` opts into flagged rows. Scope `read`. */
   feed(opts?: FeedOptions): Promise<FeedPage>;
-  /** Fetch a single creation you own. */
+  /** Fetch a single creation you own (404 `CREATION_NOT_FOUND` otherwise). Scope `read`. */
   get(ref: CreationRef, signal?: AbortSignal): Promise<Creation>;
   /** Byte-identical duplicate of a creation (images only). The copy gets its
    *  own CDN file, inherits the original's description/tags/moderation verdict
    *  (same bytes — nothing is re-scored), and lands private in the SAME
    *  folder as the original (`move` it afterwards if you want it elsewhere).
    *  Costs no credit; rides the upload tier + storage-quota gates.
-   *  Clone chains are flattened: cloning a clone points at the ORIGINAL. */
+   *  Clone chains are flattened: cloning a clone points at the ORIGINAL. Scope `manage`. Refusals:
+   *  `CLONE_UNSUPPORTED_MEDIA`, `UPLOAD_NOT_ALLOWED_FOR_TIER`, `STORAGE_QUOTA_EXCEEDED`, `CREATION_NOT_FOUND`. */
   clone(ref: CreationRef, signal?: AbortSignal): Promise<Creation>;
 
-  /** Move a creation into a folder, or to the drive root (`null` / `'root'`). */
-  move(ref: CreationRef, target: MoveTarget, signal?: AbortSignal): Promise<{ creationId: string; folderId: string | null }>;
-  /** Send a creation to trash (reversible). */
+  /** Move a creation into a folder, or to the drive root (`null` / `'root'`). `previousFolderId` (servers that send
+   *  it) is where it was, to undo the move. Scope `manage`. */
+  move(ref: CreationRef, target: MoveTarget, signal?: AbortSignal): Promise<{ creationId: string; folderId: string | null; previousFolderId?: string | null }>;
+  /** Send a creation to trash (reversible; idempotent). 410 `ALREADY_DELETED`. Scope `manage`. */
   trash(ref: CreationRef, signal?: AbortSignal): Promise<{ creationId: string; trashed: boolean }>;
-  /** Restore a creation from trash. */
+  /** Restore a creation from trash (idempotent). Scope `manage`. */
   restore(ref: CreationRef, signal?: AbortSignal): Promise<{ creationId: string; trashed: boolean }>;
-  /** Permanently delete a creation. It must be trashed first (409 NOT_IN_TRASH). */
+  /** Permanently delete a creation. It must be trashed first (409 `NOT_IN_TRASH`). Scope `manage`. */
   delete(ref: CreationRef, signal?: AbortSignal): Promise<{ creationId: string; deleted: boolean }>;
-  /** Publish a generated creation to the public feed. */
+  /** Publish a generated creation to the public feed (idempotent). 409 `CREATION_IN_TRASH`,
+   *  `UPLOADED_NOT_PUBLISHABLE`, `NSFW_NOT_PUBLISHABLE`, `CLONE_NOT_PUBLISHABLE` (a copy of a creation that is not
+   *  yours; server 2.15.7+) — `ValidationError`s. Scope `publish`. */
   publish(ref: CreationRef, signal?: AbortSignal): Promise<{ creationId: string; isPublicShared: boolean }>;
-  /** Remove a creation from the public feed. */
+  /** Remove a creation from the public feed (idempotent). Scope `publish`. */
   unpublish(ref: CreationRef, signal?: AbortSignal): Promise<{ creationId: string; isPublicShared: boolean }>;
 
   /** IDEMPOTENT like SET (not a toggle — a retry can never double-toggle):
    *  `changed` is false when the state was already what you asked for.
-   *  Any live creation is likeable; trashed/deleted rows answer 410. */
+   *  Any live creation is likeable; trashed/deleted rows answer 410. Scope `manage`. */
   like(ref: CreationRef, liked: boolean, signal?: AbortSignal): Promise<LikeResult>;
   /** Manually flag YOUR creation NSFW (safe → NSFW escalation; the reverse
-   *  direction is not exposed here). Flips the CDN gate immediately. */
+   *  direction is not exposed here). Flips the CDN gate immediately. Scope `manage`. */
   flagNsfw(ref: CreationRef, signal?: AbortSignal): Promise<NsfwFlagResult>;
   /** Ask the vision LLM WHY a flagged creation was flagged. Cached on the
    *  row — the first call burns an LLM pass (hence the `generate` scope),
@@ -80,11 +86,11 @@ export interface CreationsNamespace {
    *  (body, outfit, face coverage). Cached on the row (first call burns an LLM pass — `generate` scope). */
   scoreCharacterRef(ref: CreationRef, signal?: AbortSignal): Promise<RefScore>;
   /** Stamp the drag-reorder order: `creationIds[i]` gets sortIndex i (≤1000
-   *  ids). Ids you don't own are silently skipped. */
+   *  ids). Ids you don't own are silently skipped. Scope `manage`. */
   reorder(creationIds: string[], signal?: AbortSignal): Promise<{ reordered: number }>;
   /** Bulk trash / untrash / delete in ONE request (≤1000 ids, owner-only).
    *  Rows whose state doesn't fit the action are counted in `skipped` —
-   *  `delete` requires rows already in trash. */
+   *  `delete` requires rows already in trash. Scope `manage`. */
   batch(action: BatchAction, ids: string[], signal?: AbortSignal): Promise<BatchResult>;
 }
 
@@ -99,7 +105,7 @@ export function createCreations(http: Http): CreationsNamespace {
   /** The shared filter params of `list` / `random` → query record. */
   const filterQuery = (opts: CreationFilterOptions) => ({
     folderId: opts.folderId === 'root' ? '__root__' : opts.folderId,
-    trashed: opts.trashed ? '1' : undefined,
+    trashed: flagParam(opts.trashed, '1'),
     activity: opts.activity,
     smart: opts.smart,
     sharedFolderId: opts.sharedFolderId,
@@ -109,11 +115,11 @@ export function createCreations(http: Http): CreationsNamespace {
     ratioFilter: opts.ratioFilter,
     from: opts.from,
     to: opts.to,
-    hideFiled: opts.hideFiled ? '1' : undefined,
+    hideFiled: flagParam(opts.hideFiled, '1'),
     usedRef: opts.usedRef !== undefined ? idOf(opts.usedRef) : undefined,
     likeFilter: opts.likeFilter,
     mediaKind: opts.mediaKind,
-    blockNSFW: opts.blockNsfw ? '1' : undefined,
+    blockNSFW: flagParam(opts.blockNsfw, '1'),
   });
 
   return {
@@ -122,7 +128,6 @@ export function createCreations(http: Http): CreationsNamespace {
         throw new ApiError('RANDOM_NOT_SUPPORTED', 0, '`list` always returns a page — use `creations.random()` for a random pick.');
       }
       const raw = await http.request<any>('GET', '/v1/creations', {
-        idempotent: true,
         signal: opts.signal,
         query: {
           ...filterQuery(opts),
@@ -142,7 +147,6 @@ export function createCreations(http: Http): CreationsNamespace {
 
     async random(opts: RandomOptions = {}): Promise<Creation | null> {
       const raw = await http.request<{ creation: any }>('GET', '/v1/creations', {
-        idempotent: true,
         signal: opts.signal,
         query: { ...filterQuery(opts), random: '1' },
       });
@@ -151,12 +155,11 @@ export function createCreations(http: Http): CreationsNamespace {
 
     async feed(opts: FeedOptions = {}): Promise<FeedPage> {
       const raw = await http.request<any>('GET', '/v1/feed', {
-        idempotent: true,
         signal: opts.signal,
         query: {
           limit: opts.limit,
           page: opts.page,
-          includeNsfw: opts.includeNsfw ? '1' : undefined,
+          includeNsfw: flagParam(opts.includeNsfw, '1'),
         },
       });
       return {
@@ -168,12 +171,12 @@ export function createCreations(http: Http): CreationsNamespace {
     },
 
     async get(ref: CreationRef, signal?: AbortSignal): Promise<Creation> {
-      const raw = await http.request<{ creation: any }>('GET', `/v1/creations/${enc(ref)}`, { idempotent: true, signal });
+      const raw = await http.request<{ creation: any }>('GET', `/v1/creations/${enc(ref)}`, { signal });
       return normalizeCreation(raw.creation, http.baseUrl);
     },
 
     async clone(ref: CreationRef, signal?: AbortSignal): Promise<Creation> {
-      const raw = await http.request<{ creation: any }>('POST', `/v1/creations/${enc(ref)}/clone`, { idempotent: false, signal });
+      const raw = await http.request<{ creation: any }>('POST', `/v1/creations/${enc(ref)}/clone`, { signal });
       return normalizeCreation(raw.creation, http.baseUrl);
     },
 
@@ -181,55 +184,55 @@ export function createCreations(http: Http): CreationsNamespace {
     // synchronous throw — callers can rely on `.catch()`.
     async move(ref, target, signal) {
       const folderId = target === 'root' ? '__root__' : target; // null stays null (detach)
-      return http.request('POST', `/v1/creations/${enc(ref)}/move`, { json: { folderId }, idempotent: false, signal });
+      return http.request('POST', `/v1/creations/${enc(ref)}/move`, { json: { folderId }, signal });
     },
 
     async trash(ref, signal) {
-      return http.request('POST', `/v1/creations/${enc(ref)}/trash`, { idempotent: false, signal });
+      return http.request('POST', `/v1/creations/${enc(ref)}/trash`, { signal });
     },
 
     async restore(ref, signal) {
-      return http.request('POST', `/v1/creations/${enc(ref)}/restore`, { idempotent: false, signal });
+      return http.request('POST', `/v1/creations/${enc(ref)}/restore`, { signal });
     },
 
     async delete(ref, signal) {
-      return http.request('DELETE', `/v1/creations/${enc(ref)}`, { idempotent: false, signal });
+      return http.request('DELETE', `/v1/creations/${enc(ref)}`, { signal });
     },
 
     async publish(ref, signal) {
-      return http.request('POST', `/v1/creations/${enc(ref)}/publish`, { idempotent: false, signal });
+      return http.request('POST', `/v1/creations/${enc(ref)}/publish`, { signal });
     },
 
     async unpublish(ref, signal) {
-      return http.request('POST', `/v1/creations/${enc(ref)}/unpublish`, { idempotent: false, signal });
+      return http.request('POST', `/v1/creations/${enc(ref)}/unpublish`, { signal });
     },
 
     async like(ref, liked, signal) {
-      return http.request('POST', `/v1/creations/${enc(ref)}/like`, { json: { liked }, idempotent: false, signal });
+      return http.request('POST', `/v1/creations/${enc(ref)}/like`, { json: { liked }, signal });
     },
 
     async flagNsfw(ref, signal) {
-      return http.request('POST', `/v1/creations/${enc(ref)}/flag-nsfw`, { idempotent: false, signal });
+      return http.request('POST', `/v1/creations/${enc(ref)}/flag-nsfw`, { signal });
     },
 
     async explainNsfw(ref, signal) {
-      return http.request('POST', `/v1/creations/${enc(ref)}/explain-nsfw`, { idempotent: false, signal });
+      return http.request('POST', `/v1/creations/${enc(ref)}/explain-nsfw`, { signal });
     },
 
     async scoreFaceRef(ref, signal) {
-      return http.request('POST', `/v1/creations/${enc(ref)}/score-face-ref`, { idempotent: false, signal });
+      return http.request('POST', `/v1/creations/${enc(ref)}/score-face-ref`, { signal });
     },
 
     async scoreCharacterRef(ref, signal) {
-      return http.request('POST', `/v1/creations/${enc(ref)}/score-character-ref`, { idempotent: false, signal });
+      return http.request('POST', `/v1/creations/${enc(ref)}/score-character-ref`, { signal });
     },
 
     async reorder(creationIds, signal) {
-      return http.request('POST', '/v1/creations/reorder', { json: { creationIds }, idempotent: false, signal });
+      return http.request('POST', '/v1/creations/reorder', { json: { creationIds }, signal });
     },
 
     async batch(action, ids, signal) {
-      return http.request('POST', '/v1/creations/batch', { json: { action, ids }, idempotent: false, signal });
+      return http.request('POST', '/v1/creations/batch', { json: { action, ids }, signal });
     },
   };
 }

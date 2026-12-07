@@ -113,7 +113,7 @@ export function normalizeQueue(raw: any, baseUrl: string): QueueState {
   return {
     queueId: raw?.queueId,
     status: raw?.status,
-    quality: typeof raw.quality === 'string' ? raw.quality : undefined,
+    quality: typeof raw?.quality === 'string' ? raw.quality : undefined,
     videoModel: channel(raw?.videoModel),
     imageModel: channel(raw?.imageModel),
     videoEngine: engine(raw?.videoEngine),
@@ -128,6 +128,7 @@ export function normalizeQueue(raw: any, baseUrl: string): QueueState {
     createdAt: raw?.createdAt || undefined,
     startedAt: raw?.startedAt || undefined,
     completedAt: raw?.completedAt || undefined,
+    ...(raw?.creation && typeof raw.creation === 'object' ? { creation: normalizeCreation(raw.creation, baseUrl) } : {}),
   };
 }
 
@@ -202,19 +203,34 @@ export function normalizeFolder(raw: any): Folder {
     description: raw?.description ?? undefined,
     icon: raw?.icon ?? undefined,
     kind: raw?.kind,
-    isPublicShared: typeof raw?.isPublicShared === 'boolean' ? raw.isPublicShared : undefined,
-    isShared: typeof raw?.isShared === 'boolean' ? raw.isShared : undefined,
+    isPublicShared: bool(raw?.isPublicShared),
+    isShared: bool(raw?.isShared),
     posterCreationId: raw?.posterCreationId ?? undefined,
     groupId: typeof raw?.groupId === 'string' ? raw.groupId : undefined,
-    isFavorite: typeof raw?.isFavorite === 'boolean' ? raw.isFavorite : undefined,
+    isFavorite: bool(raw?.isFavorite),
     createdAt: raw?.createdAt ?? raw?.date,
     updatedAt: raw?.updatedAt ?? raw?.updateDate,
     raw,
   };
 }
 
+/** A boolean filter as the chats / Studio routes read it: `'true'` / `'false'`, absent when unset. */
+export function boolParam(v: boolean | undefined): 'true' | 'false' | undefined {
+  return v === undefined ? undefined : v ? 'true' : 'false';
+}
+
+/** An on-only flag: `on` when true, absent otherwise (the route's default). */
+export function flagParam<T extends string>(v: boolean | undefined, on: T): T | undefined {
+  return v ? on : undefined;
+}
+
+/** An `AbortSignal`, recognised by shape: polyfilled and cross-realm signals fail `instanceof`. Lets the methods that
+ *  once took a bare signal keep accepting it next to their options object. */
+export function isAbortSignal(v: unknown): v is AbortSignal {
+  return !!v && typeof (v as AbortSignal).aborted === 'boolean';
+}
+
 // Must mirror the server's terminal set (genQueue.ts) — a status missing here
 // makes waitFor poll a finished job until its own deadline, then report
 // TimeoutError for something the server settled long before.
 export const TERMINAL_STATUSES = new Set(['completed', 'failed', 'cancelled', 'dismissed', 'timeout', 'expired']);
-export const SUCCESS_STATUSES = new Set(['completed']);

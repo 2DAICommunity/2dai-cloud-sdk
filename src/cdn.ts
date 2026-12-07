@@ -4,7 +4,7 @@
 // (a Creation, a QueueState, or a generation result).
 
 import { ApiError } from './errors';
-import { extFromContentType, extractCdnId } from './internal';
+import { extFromContentType, extractCdnId, isAbortSignal } from './internal';
 import type { Http } from './http';
 import type { CdnAsset, CdnRef } from './types';
 
@@ -65,12 +65,8 @@ export interface CdnNamespace {
 /** Accepts either calling convention without making callers care. */
 function splitFetchArg(arg?: CdnFetchArg): { signal?: AbortSignal; transform: CdnTransform } {
   if (!arg) return { transform: {} };
-  // An AbortSignal is identified structurally rather than with `instanceof`:
-  // polyfilled and cross-realm signals fail the prototype check.
-  if (typeof (arg as AbortSignal).aborted === 'boolean') {
-    return { signal: arg as AbortSignal, transform: {} };
-  }
-  const { signal, ...transform } = arg as CdnFetchOptions;
+  if (isAbortSignal(arg)) return { signal: arg, transform: {} };
+  const { signal, ...transform } = arg;
   return { ...(signal ? { signal } : {}), transform };
 }
 

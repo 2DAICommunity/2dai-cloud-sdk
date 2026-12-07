@@ -1,5 +1,5 @@
 // Low-level transport: auth injection, JSON/multipart/bytes requests, typed
-// error mapping, and bounded retries for idempotent GETs. Internal — not
+// error mapping, and bounded retries for idempotent reads. Internal — not
 // exported from the package root.
 
 import { ApiError } from './errors';
@@ -14,7 +14,7 @@ const DEFAULT_BASE_URL = 'https://api.2dai.io';
  *  `prepublishOnly` and fails the publish if this and `package.json` diverge —
  *  importing package.json instead would leak a JSON module into the dual
  *  ESM/CJS build. */
-export const SDK_VERSION = '3.6.0';
+export const SDK_VERSION = '3.7.0';
 
 /** The exact token each integration announces. Closed on purpose: the server's
  *  `machineSourceFromUserAgent` matches these as whole `name/semver` words to
@@ -42,15 +42,18 @@ export function buildUserAgent(integration?: Integration, integrationVersion?: s
   return `${base} ${name}/${version}`;
 }
 
+export type Query = Record<string, string | number | undefined>;
+
 interface RequestOptions {
   json?: unknown;
   form?: FormData;
-  query?: Record<string, string | number | undefined>;
+  query?: Query;
   signal?: AbortSignal;
-  /** Safe to auto-retry on 429/5xx/network (never set for generation submits). */
+  /** Safe to auto-retry on 429/5xx/network. Default: true for GET, false otherwise — a write (a generation
+   *  submit above all) is never sent twice. Set it only on a POST that writes nothing (a Studio quote). */
   idempotent?: boolean;
-  /** Per-request override of the client timeout (e.g. large uploads). */
-  timeoutMs?: number;
+  /** A floor under the client timeout for this request (uploads carry the file and wait for moderation). */
+  minTimeoutMs?: number;
 }
 
 export class Http {
@@ -78,13 +81,31 @@ export class Http {
   }
 
   /** JSON request → parsed T. Throws a typed ApiError on any non-2xx. */
-  async request<T>(method: string, path: string, opts: RequestOptions = {}): Promise<T> {
-    const url = this.buildUrl(path, opts.query);
-    const headers: Record<string, string> = {
-      Authorization: `Bearer ${this.apiKey}`,
-      Accept: 'application/json',
-      'User-Agent': this.ua,
-    };
+  request<T>(method: string, path: string, opts: RequestOptions = {}): Promise<T> {
+    return this.exchange(method, path, opts, 'application/json', (res) => this.parseJson<T>(res));
+  }
+
+  /** GET raw bytes (CDN downloads). Throws ApiError on non-2xx. */
+  requestBytes(path: string, signal?: AbortSignal): Promise<{ bytes: Uint8Array; contentType: string }> {
+    return this.exchange('GET', path, { signal }, undefined, async (res) => {
+      if (!res.ok) throw await this.errorFromResponse(res);
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      return { bytes, contentType: res.headers.get('content-type') || 'application/octet-stream' };
+    });
+  }
+
+  /** One request, headers to body. The timer + abort wiring stay armed until the BODY is fully read — a server that
+   *  sends headers then stalls mid-body still times out, and a caller abort during the body read cancels it. */
+  private async exchange<T>(
+    method: string,
+    path: string,
+    opts: RequestOptions,
+    accept: string | undefined,
+    readBody: (res: Response) => Promise<T>,
+  ): Promise<T> {
+    const headers: Record<string, string> = { Authorization: `Bearer ${this.apiKey}` };
+    if (accept) headers.Accept = accept;
+    headers['User-Agent'] = this.ua;
     let body: string | FormData | undefined;
     if (opts.form) {
       body = opts.form; // fetch sets the multipart boundary itself
@@ -92,33 +113,19 @@ export class Http {
       headers['Content-Type'] = 'application/json';
       body = JSON.stringify(opts.json);
     }
-    const { res, finish } = await this.send(method, url, headers, body, opts.signal, opts.idempotent === true, opts.timeoutMs);
-    // The timer + abort wiring stay armed until the BODY is fully consumed —
-    // a server that sends headers then stalls mid-body still times out, and a
-    // caller abort during the body read cancels the download.
+    const { res, finish } = await this.send({
+      method,
+      url: this.buildUrl(path, opts.query),
+      headers,
+      body,
+      signal: opts.signal,
+      idempotent: opts.idempotent ?? method === 'GET',
+      timeoutMs: Math.max(opts.minTimeoutMs ?? 0, this.timeoutMs),
+    });
     try {
-      return await this.parseJson<T>(res);
+      return await readBody(res);
     } catch (err: any) {
       throw this.mapBodyError(err, opts.signal);
-    } finally {
-      finish();
-    }
-  }
-
-  /** GET raw bytes (CDN downloads). Throws ApiError on non-2xx. */
-  async requestBytes(path: string, signal?: AbortSignal): Promise<{ bytes: Uint8Array; contentType: string }> {
-    const url = this.buildUrl(path);
-    const headers: Record<string, string> = {
-      Authorization: `Bearer ${this.apiKey}`,
-      'User-Agent': this.ua,
-    };
-    const { res, finish } = await this.send('GET', url, headers, undefined, signal, true, undefined);
-    try {
-      if (!res.ok) throw await this.errorFromResponse(res);
-      const buf = new Uint8Array(await res.arrayBuffer());
-      return { bytes: buf, contentType: res.headers.get('content-type') || 'application/octet-stream' };
-    } catch (err: any) {
-      throw this.mapBodyError(err, signal);
     } finally {
       finish();
     }
@@ -133,7 +140,7 @@ export class Http {
     return new ApiError('NETWORK_ERROR', 0, err?.message || 'Network request failed.');
   }
 
-  private buildUrl(path: string, query?: Record<string, string | number | undefined>): string {
+  private buildUrl(path: string, query?: Query): string {
     let url = this.baseUrl + (path.startsWith('/') ? path : '/' + path);
     if (query) {
       const qs = new URLSearchParams();
@@ -150,35 +157,33 @@ export class Http {
    *  and caller-abort listener stay ARMED so the body read is governed too;
    *  the caller MUST invoke `finish()` once the body has been consumed. On
    *  retries/throws each attempt cleans its own wiring. */
-  private async send(
-    method: string,
-    url: string,
-    headers: Record<string, string>,
-    body: string | FormData | undefined,
-    signal: AbortSignal | undefined,
-    idempotent: boolean,
-    timeoutOverrideMs: number | undefined,
-  ): Promise<{ res: Response; finish: () => void }> {
-    let attempt = 0;
+  private async send(o: {
+    method: string;
+    url: string;
+    headers: Record<string, string>;
+    body: string | FormData | undefined;
+    signal: AbortSignal | undefined;
+    idempotent: boolean;
+    timeoutMs: number;
+  }): Promise<{ res: Response; finish: () => void }> {
+    const { signal } = o;
     // Only idempotent requests are ever retried, and only on transient failures.
-    const maxAttempts = idempotent ? this.maxRetries + 1 : 1;
-    const budgetMs = timeoutOverrideMs ?? this.timeoutMs;
-    for (;;) {
-      attempt++;
+    const maxAttempts = o.idempotent ? this.maxRetries + 1 : 1;
+    for (let attempt = 1; ; attempt++) {
       const ctrl = new AbortController();
       const onAbort = () => ctrl.abort((signal as any)?.reason);
       if (signal) {
         if (signal.aborted) ctrl.abort((signal as any).reason);
         else signal.addEventListener('abort', onAbort, { once: true });
       }
-      const timer = setTimeout(() => ctrl.abort(new ApiError('TIMEOUT', 0, `Request timed out after ${budgetMs}ms`)), budgetMs);
+      const timer = setTimeout(() => ctrl.abort(new ApiError('TIMEOUT', 0, `Request timed out after ${o.timeoutMs}ms`)), o.timeoutMs);
       const cleanup = () => {
         clearTimeout(timer);
         if (signal) signal.removeEventListener('abort', onAbort);
       };
       try {
-        const res = await this.fetchImpl(url, { method, headers, body, signal: ctrl.signal });
-        if (idempotent && attempt < maxAttempts && (res.status === 429 || res.status >= 500)) {
+        const res = await this.fetchImpl(o.url, { method: o.method, headers: o.headers, body: o.body, signal: ctrl.signal });
+        if (attempt < maxAttempts && (res.status === 429 || res.status >= 500)) {
           cleanup();
           await backoff(attempt, res.headers.get('retry-after'));
           continue;
@@ -188,7 +193,7 @@ export class Http {
         cleanup();
         // Caller-driven aborts propagate immediately; transient network errors retry.
         if (signal?.aborted) throw new ApiError('ABORTED', 0, 'Request aborted.');
-        if (idempotent && attempt < maxAttempts) {
+        if (attempt < maxAttempts) {
           await backoff(attempt, null);
           continue;
         }
