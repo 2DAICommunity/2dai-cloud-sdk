@@ -1,5 +1,17 @@
 # Changelog
 
+## 3.7.2 (2026-12-15)
+
+Documentation only, no code change.
+
+- The engines are **Gen8.2** (video and images): the README and the type docs (`modelLabels`, `channels`, `aiModel`)
+  name it, and older creations keep the version that rendered them (`gen8.1`, `gen8.0`).
+- `style: 'auto'` lets the server pick the style from the prompt (the quality is picked by your tier).
+- The content-rating table states its audience: under 0.6 safe for everyone, children included; 0.6 an adult audience
+  but safe for work; 0.8 and above not safe for work.
+- The TIXI chat routes also refuse `thinking` (Extra Thinking) with `UNSUPPORTED_FIELD`, like mode, NSFW, auto-launch
+  and pinned.
+
 ## 3.7.1 (2026-12-07)
 
 - **A waiting call follows a duplicate only with your own `clientToken`.** In 3.7.0 a waiting call (`wait: true`)

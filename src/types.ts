@@ -72,7 +72,7 @@ export interface Account {
    *  lengths, references, sound, price — follows the engine behind it, so read them here rather than assuming them. */
   modelChannels?: { video: { default: string | null; next: string | null }; image: { default: string | null; next: string | null } };
   /** Display names of the engine behind each channel (`null` = channel closed), e.g.
-   *  `{ engine: 'gen8', family: 'Gen8', label: 'Gen8.1' }`. Name the engines from here instead of hard-coding them. */
+   *  `{ engine: 'gen8', family: 'Gen8', label: 'Gen8.2' }`. Name the engines from here instead of hard-coding them. */
   modelLabels?: { video: { default: ModelLabel | null; next: ModelLabel | null }; image: { default: ModelLabel | null; next: ModelLabel | null } };
   /** What the engine behind each channel takes, with this account's access resolved (`null` = channel closed;
    *  server ≥ 2.9.0). The flat keys above stay valid and carry the same values (`channels.video.default.qualities` =
@@ -126,7 +126,7 @@ export interface ModelLabel {
   engine: string;
   /** Family name shown on the studio's engine tabs (`'Gen8'`). */
   family: string;
-  /** Versioned name used everywhere else (`'Gen8.1'`). */
+  /** Versioned name used everywhere else (`'Gen8.2'`). */
   label: string;
 }
 
@@ -146,9 +146,9 @@ export interface AccountChannelBase {
   engine: string;
   /** Family name (`'Gen8'`). */
   family: string;
-  /** Versioned name (`'Gen8.1'`). */
+  /** Versioned name (`'Gen8.2'`). */
   label: string;
-  /** Long name, when the server sends it (`'Gen8.1 video'`, `'Gen8.1 images'`). */
+  /** Long name, when the server sends it (`'Gen8.2 video'`, `'Gen8.2 images'`). */
   displayName?: string;
   /** Whether this account and key may submit on this channel right now (tier gate, key channel policy, engine access). */
   allowed: boolean;
@@ -267,8 +267,8 @@ export interface Creation {
   artisticStyleName?: string;
   style?: string | null;
   quality?: string;
-  /** Versioned model that rendered the creation, e.g. `'gen8.1'` or `'gen7.2'` (Gen8 rows rendered before the Gen8.1
-   *  release keep `'gen8.0'`). */
+  /** Versioned model that rendered the creation, e.g. `'gen8.2'` or `'gen7.2'` (older Gen8 rows keep the version that
+   *  rendered them, `'gen8.1'` or `'gen8.0'`). */
   aiModel?: string;
   /** Video rows: the model channel the clip was submitted on. A channel can change engine: classify history by
    *  `videoEngine` (or `aiModel`), not by channel. */
@@ -433,7 +433,7 @@ export interface ImageParams {
    *  (`me().canUseImageNext`; 403 `TOOL_NOT_ALLOWED_FOR_TIER` otherwise) and answers 400 `IMAGE_MODEL_UNAVAILABLE`,
    *  uncharged, with a `message`, while it is closed. Every reference adds a surcharge. */
   imageModel?: 'default' | 'next';
-  /** Style id, or `'auto'` (default) to let the server pick by tier. */
+  /** Style id, or `'auto'` (default) to let the server pick one from the prompt. */
   style?: string;
   /** Quality id, or `'auto'` (default) to let the server pick by tier. */
   quality?: string;

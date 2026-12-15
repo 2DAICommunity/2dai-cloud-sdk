@@ -17,7 +17,7 @@ npm install 2dai-cloud-sdk
 ## Gen8 on the default channels
 
 `generate.image` and `generate.video` run the Gen8 engines on their default channel; `me().modelLabels` names the
-engine behind each channel (today **Gen8.1**), and every rule of a channel follows that engine:
+engine behind each channel (today **Gen8.2**), and every rule of a channel follows that engine:
 
 - **Images**: up to **6** `refCreationIds` kept natively, legible text in the picture, long literal prompts honoured,
   `negativePrompt` applied at every preset.
@@ -85,7 +85,7 @@ try {
 const img = await client.generate.image({
   prompt: 'a neon city street, rain',
   aspectRatio: '16:9', // or 'auto' — the server picks the best ratio from the prompt
-  // style + quality default to 'auto' (the server picks by your tier);
+  // style + quality default to 'auto': the server picks the style from the prompt and the quality by your tier;
   // me().qualities lists the presets open to your tier and flags the recommended one
 });
 
@@ -345,7 +345,8 @@ Depth: [Stats & Wallet](https://github.com/2DAICommunity/2dai-cloud-sdk/wiki/Sta
 
 `client.chats` lists, searches, reads and organises your conversations with TIXI, the 2DAI assistant. It needs a key
 minted **with the opt-in `chats` scope** — with `read` to list and read, with `manage` to organise. Nothing here
-writes a message, creates or branches a chat, or changes its mode / NSFW setting, and a read writes nothing (the chat
+writes a message, creates or branches a chat, or changes its mode / NSFW setting / Extra Thinking (`thinking`: TIXI
+reasons before each answer, like a prompt that starts with « tixi » in the tools), and a read writes nothing (the chat
 stays « unseen » on the web).
 
 ```ts
@@ -446,7 +447,10 @@ A **moderation refusal** (`NsfwRejectedError`: 403 `NSFW_REJECTED` on a prompt o
 the same content. `category` and `termsUrl` live on `ApiError`, so any error class reads them (`undefined`
 when the error is not a refusal); `blockedCreationIds` lists the refused references.
 
-A **content-rated** result is not an error: a creation with `nsfwFlagged: true`
+The **content rating** (`nsfwRate`) reads SFW (0, safe for everyone, children included), Suggestive (0.6, an adult
+audience but safe for work: also a real-looking woman in nightwear, a real-looking mermaid or a cabaret costume, while
+the same covered scene drawn as anime is 0), Near-nude (0.8) and Adult NSFW (0.99), both not safe for work, and
+Prohibited (1). A **content-rated** result is not an error: a creation with `nsfwFlagged: true`
 (`nsfwRate` 0.8 or 0.99) completed and was charged, but it stays masked in the
 owner's drive, is left out of public feeds and cannot be published
 (`NSFW_NOT_PUBLISHABLE`). Show the creation to your user (`creations.get(id)`, or the
@@ -576,7 +580,7 @@ MIT
 - **Reddit** — [r/2DAI](https://www.reddit.com/r/2DAI/)
 - **TikTok** — [@2daicommunity](https://www.tiktok.com/@2daicommunity) · short clips
 - **$2DAI on Base** — [chart on Dexscreener](https://dexscreener.com/base/0x2b5963f06eb366ecd7c669efde258860cc9b90d4) · stake for tiers & daily credit airdrops
-- **MCP server** — [2dai-mcp-server](https://www.npmjs.com/package/2dai-mcp-server) turns Claude, Cursor, Cline & Windsurf into 2DAI clients
+- **MCP server** — [2dai-mcp-server](https://www.npmjs.com/package/2dai-mcp-server) turns Claude, Cursor, VS Code, Codex, Gemini CLI, Cline, Devin Desktop (formerly Windsurf) and other MCP apps into 2DAI clients
 - **GitHub** — [2DAICommunity](https://github.com/2DAICommunity)
 
 The same links come from the API, so an app shows them without hard-coding them:
