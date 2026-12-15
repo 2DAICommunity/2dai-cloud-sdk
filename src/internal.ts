@@ -6,6 +6,7 @@ import type { AspectRatio, CdnRef, Creation, CreationRef, Folder, QueueState } f
 const ASPECT_DIMS: Record<AspectRatio, [number, number]> = {
   '1:1': [1024, 1024],
   '16:9': [1344, 768],
+  '21:9': [1568, 672],
   '9:16': [768, 1344],
   '4:3': [1152, 896],
   '3:4': [896, 1152],

@@ -90,9 +90,20 @@ export interface Account {
   /** Public 2DAI links, absolute https URLs: the website, the Terms of Use, the privacy policy and every community
    *  network the site lists. Absent on older servers. */
   links?: PlatformLinks;
+  /** The style ids `generate.image` (`styles.image`) and `generate.video` (`styles.video`) accept, with their names —
+   *  the same list as the site's pickers; `'auto'` is accepted too. Absent on servers before 2.16.1. */
+  styles?: { image: StyleInfo[]; video: StyleInfo[] };
   /** Studio for this account: open or not, counts and limits. Only sent to a key with the `studio` scope and no key
    *  policy. */
   studio?: StudioAccount;
+}
+
+/** One style of `Account.styles`: pass `id` as `style`. */
+export interface StyleInfo {
+  id: string;
+  name: string;
+  /** A short description of the look. */
+  description: string;
 }
 
 /** Public 2DAI links, as `GET /v1/me` sends them in `links`. Every URL is absolute (https). */
@@ -423,7 +434,7 @@ export interface GenerationResult extends Creation {
 }
 
 /** `'9:19.5'` = phone full screen: fills a modern phone (iPhone, Galaxy S) edge to edge; `'9:16'` stays the Reels / Stories shape. */
-export type AspectRatio = '1:1' | '16:9' | '9:16' | '4:3' | '3:4' | '3:2' | '2:3' | '9:19.5';
+export type AspectRatio = '1:1' | '16:9' | '21:9' | '9:16' | '4:3' | '3:4' | '3:2' | '2:3' | '9:19.5';
 
 export interface ImageParams {
   prompt: string;

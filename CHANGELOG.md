@@ -1,5 +1,15 @@
 # Changelog
 
+## 3.8.0 (2026-12-15)
+
+Additions only, no breaking change.
+
+- **The ultrawide format.** `aspectRatio: '21:9'` (the site's « Ultrawide ») on `generate.image`,
+  `generate.artisticStyle` and the reference tools: 1568 × 672, like the other ~1 MP buckets. Before 3.8.0 this value
+  was not in the type and sent no size, so the server made the default square.
+- **`me().styles`** (server 2.16.1+): the style ids `generate.image` (`styles.image`) and `generate.video`
+  (`styles.video`) accept, each `{ id, name, description }` (`StyleInfo`).
+
 ## 3.7.2 (2026-12-15)
 
 Documentation only, no code change.
