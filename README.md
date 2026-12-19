@@ -4,7 +4,7 @@
 
 Typed JavaScript/TypeScript client for the [2DAI](https://2dai.io) generation API.
 Generate images and video, upload references, browse and organise your cloud
-drive, and download results — all with an API key. Node 18+, server side (call it
+drive, and download results — all with an API key. Node 22+, server side (call it
 from your backend, never from a browser). Zero runtime dependencies.
 
 Not on JavaScript? The same platform is a plain REST API — jump to
