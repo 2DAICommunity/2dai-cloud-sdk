@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.8.1 (2026-12-19)
+
+Release process only, no code change.
+
+- Published by **npm trusted publishing**: GitHub Actions authenticates to npm with its OIDC identity, and no npm
+  token is stored anywhere. Each version carries its npm provenance (the commit and workflow that built it).
+
 ## 3.8.0 (2026-12-15)
 
 Additions only, no breaking change.
