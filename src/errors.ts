@@ -304,8 +304,8 @@ export class CostAboveMaxError extends ApiError {
   get maxCostUsd(): number | undefined { return this.details.maxCostUsd as number | undefined; }
 }
 
-/** 409 `FOLDER_GONE` — a Save box files into a deleted collection (or a task watches one). Fixed in the Studio editor
- *  (or, through a Folder box, by `inputs`); the API never edits a workflow. Nothing was charged. */
+/** 409 `FOLDER_GONE` — a Save to collection box files into a deleted collection (or a task watches one). Fixed in the Studio editor
+ *  (or, through a Collection box, by `inputs`); the API never edits a workflow. Nothing was charged. */
 export class FolderGoneError extends ApiError {
   get boxId(): string | undefined { return this.details.boxId as string | undefined; }
   get boxIds(): string[] | undefined {

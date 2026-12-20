@@ -1475,7 +1475,7 @@ export interface StudioBox {
   from: string[];
   /** The box's own prompt / text setting, cut at 300 characters. */
   prompt: string | null;
-  /** Save / Folder box: its Cloud collection. */
+  /** Save to collection / Collection box: its Cloud collection. */
   folderId: string | null;
 }
 
@@ -1509,7 +1509,7 @@ export interface StudioInputBox {
   settings: StudioInputSetting[];
 }
 
-/** A problem that blocks or warns, e.g. `FOLDER_GONE` (a Save box files into a deleted collection). */
+/** A problem that blocks or warns, e.g. `FOLDER_GONE` (a Save to collection box files into a deleted collection). */
 export interface StudioIssue {
   code: string;
   message: string;
@@ -1574,7 +1574,7 @@ export interface StudioWorkflowBatchResult {
 }
 
 /** Values for input boxes, for one run / quote only (never saved in the workflow): `{ [boxId]: { [settingKey]: value } }`.
- *  Only `input.*` / `setting.*` boxes (`StudioWorkflowDetail.inputs`). A Folder box takes `{ folderId: '<collection>' }`. */
+ *  Only `input.*` / `setting.*` boxes (`StudioWorkflowDetail.inputs`). A Collection box takes `{ folderId: '<collection>' }`. */
 export type StudioInputs = Record<string, Record<string, unknown>>;
 
 export interface StudioQuoteParams {

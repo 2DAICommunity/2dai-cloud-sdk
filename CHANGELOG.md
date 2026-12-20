@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.8.2 (2026-12-19)
+
+Documentation only; no change to the API, types or behaviour.
+
+- The 2DAI Studio now names its Folder box « Collection » and its Save box « Save to collection » (same box ids,
+  `folderId` unchanged). The doc comments of `StudioInputSetting`, `StudioWorkflowInputs` and `FolderGoneError` use
+  the new names.
+
 ## 3.8.1 (2026-12-19)
 
 Release process only, no code change.
