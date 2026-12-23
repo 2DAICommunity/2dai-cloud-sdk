@@ -1,11 +1,30 @@
 # Changelog
 
+## 3.8.3 (2026-12-23)
+
+Small fixes, no breaking change.
+
+- **`WATERMARK_BUSY`**: a download whose watermark cannot be applied right now (HTTP 503, `Retry-After: 10`, body
+  `{ "error": "Video watermark failed, retry shortly", "details": { "retryAfterS": 10 } }`, or « Image watermark
+  failed, retry shortly ») now throws an `ApiError` with the stable code `WATERMARK_BUSY` and a default message,
+  like `MEMORY_BUSY` for a busy file store. Before, `err.code` was the server's sentence. The body stays in
+  `err.details` (`err.details.details.retryAfterS`). As before, a download is a read: the SDK retries it by itself,
+  waiting the `Retry-After`, and throws only when every retry failed; the creation is fine and nothing was charged.
+- **`StyleInfo` is exported** (the rows of `me().styles`, since 3.8.0).
+- The `NO_FETCH` message says Node 22+, as `engines` requires.
+- Doc comments: `UnsupportedFieldError` lists `thinking` (Extra Thinking) among the chat fields the API never changes;
+  `RefParams.refCreationIds` describes the keys that may send a `character-ref` without references in neutral
+  words.
+- README and wiki: the 0.4 content rating is named « SFW 13+ » (safe for teens and up), like on the site; the
+  presets are described (`max`, `ultra` and `ultimate` finish with a model upscale); downloads document their
+  retries and the two busy 503s.
+
 ## 3.8.2 (2026-12-19)
 
 Documentation only; no change to the API, types or behaviour.
 
 - The 2DAI Studio now names its Folder box « Collection » and its Save box « Save to collection » (same box ids,
-  `folderId` unchanged). The doc comments of `StudioInputSetting`, `StudioWorkflowInputs` and `FolderGoneError` use
+  `folderId` unchanged). The doc comments of `StudioBox`, `StudioIssue`, `StudioInputs` and `FolderGoneError` use
   the new names.
 
 ## 3.8.1 (2026-12-19)

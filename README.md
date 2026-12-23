@@ -25,7 +25,9 @@ engine behind each channel (today **Gen8.2**), and every rule of a channel follo
   (characters, props, places), an optional `aspectRatio` and an optional **audio reference** (`uploads.audio()` an
   MP3, then pass its id as `audioCreationId`, `audioUse: 'music'` for a soundtrack or `'voice'` for a voice sample).
   Lengths are exact seconds (1, 5, 8, 10, 12, 15, 17, 20, opened by tier); video opens at Explorer.
-- Presets and lengths depend on the tier: read `me().qualities` and `me().videoDurations` instead of guessing.
+- Presets `fast`, `normal`, `high`, `max`, `ultra`, `ultimate`, the same ids for images and video; `max`, `ultra` and
+  `ultimate` finish with a model upscale (a second pass). Presets and lengths depend on the tier: read
+  `me().qualities` (with each preset's description) and `me().videoDurations` instead of guessing.
 - What each channel's engine takes (reference cap, sound, aspect ratio, frame rate) is in `me().channels`
   (server 2.9.0+); `null` = the channel is closed.
 
@@ -229,7 +231,14 @@ await client.cdn.download(gen, { maxSide: 256, savePath: './thumb' }); // compos
 ```
 
 `maxSide` is what you want for previews and thumbnails; `width` / `height` target
-one axis specifically and may crop. Details:
+one axis specifically and may crop.
+
+A download is a read: the SDK retries it by itself on a 429 / 5xx (`maxRetries`, default 2), waiting the server's
+`Retry-After` (capped at 15 s). That covers the CDN's two transient 503s: a busy file store (`MEMORY_BUSY`, about
+30 s) and a watermark that could not be applied this time (`WATERMARK_BUSY` since 3.8.3: the body reads « Video
+watermark failed, retry shortly » or « Image watermark failed, retry shortly », `Retry-After: 10`; the unwatermarked
+file is never sent instead). If one survives the retries, the `ApiError` carries that code and `httpStatus` 503: the
+creation is fine and nothing was charged, fetch again a little later. Details:
 [Downloading](https://github.com/2DAICommunity/2dai-cloud-sdk/wiki/Downloading).
 
 ## Cloud drive
@@ -447,10 +456,10 @@ A **moderation refusal** (`NsfwRejectedError`: 403 `NSFW_REJECTED` on a prompt o
 the same content. `category` and `termsUrl` live on `ApiError`, so any error class reads them (`undefined`
 when the error is not a refusal); `blockedCreationIds` lists the refused references.
 
-The **content rating** (`nsfwRate`) reads SFW (0, safe for everyone, children of 12 and under included; 0.4, still SFW
-and changing nothing, for teens and up: a little more skin with nothing sexy, a kiss, men's swimwear, a horror image, a
-realistic firearm held, a fight with no injury, alcohol or smoking), Suggestive (0.6, an adult audience but safe for
-work: women's swimwear, lingerie, also a real-looking woman in nightwear, a real-looking mermaid or a cabaret costume,
+The **content rating** (`nsfwRate`) reads SFW (0, safe for everyone, children of 12 and under included), SFW 13+ (0.4,
+safe for teens and up and changing nothing: a little more skin with nothing sexy, a kiss, men's swimwear, a horror
+image, a realistic firearm held but not pointed, a fight with no injury, alcohol or smoking), Suggestive (0.6, an adult
+audience but safe for work: women's swimwear, lingerie, also a real-looking woman in nightwear, a real-looking mermaid or a cabaret costume,
 while the same covered scene drawn as anime is 0), Near-nude (0.8) and Adult NSFW (0.99), both not safe for work, and
 Prohibited (1). A **content-rated** result is not an error: a creation with `nsfwFlagged: true`
 (`nsfwRate` 0.8 or 0.99) completed and was charged, but it stays masked in the
@@ -560,8 +569,9 @@ the official Telegram bot (its video stops at `high`); anything you build report
 `sdk`. `integrationVersion` must be a real `1.2.3`; a malformed value is replaced by
 `0.0.0` rather than omitted, so the token still attributes.
 
-Only reads are retried (every GET, and a Studio quote, which writes nothing), honouring `Retry-After`. Writes are
-sent once: generation submits above all (they may charge). The server itself de-duplicates an identical submit within
+Only reads are retried (every GET, and a Studio quote, which writes nothing): up to `maxRetries` more attempts on
+429 / 5xx / network errors, each waiting the server's `Retry-After` (capped at 15 s) or a short exponential backoff.
+Writes are sent once: generation submits above all (they may charge). The server itself de-duplicates an identical submit within
 ~5 s (`409 IDEMPOTENT_RETRY`, nothing charged twice), and a hex `clientToken` you pass sets that window explicitly.
 That 409 carries the first job's `queueId` (server 2.15.7+): a waiting call that sent its own `clientToken` follows
 that job instead of throwing; without one it throws, with `err.queueId`. To run several identical generations at

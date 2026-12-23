@@ -64,8 +64,13 @@ export class ApiError extends Error {
   static from(httpStatus: number, body: ApiErrorBody | undefined): ApiError {
     const b: ApiErrorBody = body ?? {};
     const raw = typeof b.error === 'string' && b.error ? b.error : `HTTP_${httpStatus}`;
-    // The file store's own busy reply ("Memory budget reached, retry shortly") reaches /cdn/file verbatim.
-    const code = httpStatus === 503 && /memory budget/i.test(raw) ? 'MEMORY_BUSY' : raw;
+    // The file store's own busy replies reach /cdn/file verbatim as sentences: "Memory budget reached, retry shortly",
+    // and "Video watermark failed, retry shortly" / "Image watermark failed, retry shortly" (Retry-After: 10, the wait
+    // also in `details.details.retryAfterS`). Each gets a stable code; the body stays in `details`.
+    const code = httpStatus !== 503 ? raw
+      : /memory budget/i.test(raw) ? 'MEMORY_BUSY'
+      : /watermark failed/i.test(raw) ? 'WATERMARK_BUSY'
+      : raw;
     const msg = (typeof b.message === 'string' && b.message) ? b.message : messageForCode(code, httpStatus);
 
     switch (code) {
@@ -330,7 +335,7 @@ export class GraphEditNotAllowedError extends ValidationError {
 }
 
 /** 400 `UNSUPPORTED_FIELD` — the body holds a field the API never changes (a chat's `mode`, `nsfw`, `autoLaunch`,
- *  `pinned`). Nothing was written. */
+ *  `thinking` (Extra Thinking), `pinned`). Nothing was written. */
 export class UnsupportedFieldError extends ValidationError {
   get fields(): string[] | undefined {
     return texts(this.details.fields);
@@ -368,6 +373,7 @@ function messageForCode(code: string, status: number): string {
     INVALID_DURATION: 'That video length is not offered on this channel (see me().videoDurations). Nothing was charged.',
     GENERATION_PAUSED: 'Generation is paused for a short maintenance. Nothing was charged; try again in a few minutes.',
     MEMORY_BUSY: 'The file store is busy. Retry after the Retry-After delay (about 30 s).',
+    WATERMARK_BUSY: 'The watermark could not be applied right now. The creation is fine and nothing was charged; retry after the Retry-After delay (about 10 s).',
     INVALID_LIKE_FILTER: "likeFilter must be 'liked' or 'unliked'.",
     INVALID_MEDIA_KIND: "mediaKind must be 'image', 'video' or 'audio'.",
     KEY_POLICY_FORBIDDEN: 'Bot, community and partner keys cannot reach TIXI chats, Studio or wallet data. Use a personal API key.',

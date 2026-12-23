@@ -502,8 +502,9 @@ export interface RefParams {
    *  refs (≤6). smart-edit: refs[0] = the image to EDIT (+ up to 5 support
    *  refs, ≤6 total); `prompt` is the edit instruction. All three render on the
    *  Gen8 image engine, which reads every reference natively. Optional ONLY for
-   *  `character-ref` through a registered meme-bot key — the server resolves
-   *  the identity refs from its registry; every other tool requires refs. */
+   *  `character-ref` through an official community bot key whose character is
+   *  registered on the platform — the server supplies that character's identity
+   *  refs; every other key and tool requires refs. */
   refCreationIds?: string[];
   prompt?: string;
   quality?: string;

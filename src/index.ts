@@ -9,6 +9,7 @@ export type {
   ArtisticStyle,
   ArtisticStyleParams,
   Account,
+  StyleInfo,
   PlatformLinks,
   SocialLink,
   KeyContext,
