@@ -447,9 +447,11 @@ A **moderation refusal** (`NsfwRejectedError`: 403 `NSFW_REJECTED` on a prompt o
 the same content. `category` and `termsUrl` live on `ApiError`, so any error class reads them (`undefined`
 when the error is not a refusal); `blockedCreationIds` lists the refused references.
 
-The **content rating** (`nsfwRate`) reads SFW (0, safe for everyone, children included), Suggestive (0.6, an adult
-audience but safe for work: also a real-looking woman in nightwear, a real-looking mermaid or a cabaret costume, while
-the same covered scene drawn as anime is 0), Near-nude (0.8) and Adult NSFW (0.99), both not safe for work, and
+The **content rating** (`nsfwRate`) reads SFW (0, safe for everyone, children of 12 and under included; 0.4, still SFW
+and changing nothing, for teens and up: a little more skin with nothing sexy, a kiss, men's swimwear, a horror image, a
+realistic firearm held, a fight with no injury, alcohol or smoking), Suggestive (0.6, an adult audience but safe for
+work: women's swimwear, lingerie, also a real-looking woman in nightwear, a real-looking mermaid or a cabaret costume,
+while the same covered scene drawn as anime is 0), Near-nude (0.8) and Adult NSFW (0.99), both not safe for work, and
 Prohibited (1). A **content-rated** result is not an error: a creation with `nsfwFlagged: true`
 (`nsfwRate` 0.8 or 0.99) completed and was charged, but it stays masked in the
 owner's drive, is left out of public feeds and cannot be published
