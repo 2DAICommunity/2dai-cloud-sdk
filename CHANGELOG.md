@@ -11,6 +11,9 @@ Small fixes, no breaking change.
   `err.details` (`err.details.details.retryAfterS`). As before, a download is a read: the SDK retries it by itself,
   waiting the `Retry-After`, and throws only when every retry failed; the creation is fine and nothing was charged.
 - **`StyleInfo` is exported** (the rows of `me().styles`, since 3.8.0).
+- **`QualityPreset.outputFps`**: each video preset of `me()` now says the frame rate its clips come out at — 24, or
+  48 on `max`, `ultra` and `ultimate`, whose second pass doubles the frames (the creation's `fps` says the same).
+  Image presets have none; the channel's `outputFps` stays the single-pass rate.
 - The `NO_FETCH` message says Node 22+, as `engines` requires.
 - Doc comments: `UnsupportedFieldError` lists `thinking` (Extra Thinking) among the chat fields the API never changes;
   `RefParams.refCreationIds` describes the keys that may send a `character-ref` without references in neutral

@@ -184,7 +184,8 @@ export interface AccountVideoChannel extends AccountChannelBase {
   audio: { output: boolean; reference: boolean; uses: Array<'music' | 'voice'> };
   /** Whether `aspectRatio` is honoured. */
   aspectRatios: boolean;
-  /** Native frame rate of the clips. */
+  /** Frame rate of a single-pass clip (24). A preset whose second pass doubles the frames says its own rate in
+   *  `QualityPreset.outputFps` (48 on Max, Ultra and Ultimate). */
   outputFps: number;
 }
 
@@ -196,6 +197,9 @@ export interface QualityPreset {
   id: string;
   name: string;
   description: string;
+  /** Video presets only: the frame rate its clips come out at — the engine's `outputFps` (24), or 48 on the presets
+   *  whose second pass doubles the frames (Max, Ultra, Ultimate since 2026-12-23). Absent on image presets. */
+  outputFps?: number;
   /** false when the account's tier cannot use this preset (submit would 403). */
   allowed: boolean;
   /** The platform's recommended everyday pick for this generation type. */
