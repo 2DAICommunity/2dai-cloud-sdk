@@ -15,7 +15,7 @@ export interface UploadsNamespace {
    *  creation you own; `targetFolderId` files it directly into a folder. Scope `generate`. Refusals:
    *  `NsfwRejectedError`, 400 `INVALID_MIME` / `NO_FILE`, 403 `VIDEOS_NOT_ALLOWED` /
    *  `UPLOAD_NOT_ALLOWED_FOR_TIER`, 413 `FILE_TOO_LARGE`, 409 `DUPLICATE_IN_FOLDER`, 429 `UPLOAD_IN_PROGRESS` (too
-   *  many uploads at once on this account), 503 `UPLOAD_BUSY` (retry after `retryAfterS`). */
+   *  many uploads at once on this account), 503 `UPLOAD_BUSY` / `CDN_UNAVAILABLE` (retry after `retryAfterS`). */
   image(input: UploadInput): Promise<Creation>;
   /** Upload an MP3 (5 min max, tier-gated — 403 `AUDIO_NOT_ALLOWED` below the tier that opens it, 400
    *  `AUDIO_TOO_LONG` over) and return the created audio creation: pass its `creationId` as `audioCreationId` to
