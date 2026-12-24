@@ -1,6 +1,6 @@
 # Changelog
 
-## 3.8.3 (2026-12-23)
+## 3.8.3 (2026-12-24)
 
 Small fixes, no breaking change.
 
@@ -17,7 +17,8 @@ Small fixes, no breaking change.
 - The `NO_FETCH` message says Node 22+, as `engines` requires.
 - Doc comments: `UnsupportedFieldError` lists `thinking` (Extra Thinking) among the chat fields the API never changes;
   `RefParams.refCreationIds` describes the keys that may send a `character-ref` without references in neutral
-  words.
+  words; `uploads.image` / `uploads.audio` list the new 503 `CDN_UNAVAILABLE` (the storage service is briefly
+  unreachable and nothing was stored: retry after `retryAfterS`) next to `UPLOAD_BUSY`.
 - README and wiki: the 0.4 content rating is named « SFW 13+ » (safe for teens and up), like on the site; the
   presets are described (`max`, `ultra` and `ultimate` finish with a model upscale); downloads document their
   retries and the two busy 503s.
