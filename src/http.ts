@@ -14,7 +14,7 @@ const DEFAULT_BASE_URL = 'https://api.2dai.io';
  *  `prepublishOnly` and fails the publish if this and `package.json` diverge —
  *  importing package.json instead would leak a JSON module into the dual
  *  ESM/CJS build. */
-export const SDK_VERSION = '3.8.3';
+export const SDK_VERSION = '3.9.0';
 
 /** The exact token each integration announces. Closed on purpose: the server's
  *  `machineSourceFromUserAgent` matches these as whole `name/semver` words to

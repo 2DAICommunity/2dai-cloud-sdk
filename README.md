@@ -151,7 +151,7 @@ const vid = await client.generate.video({
 });
 
 // A first frame plus up to 6 references, a ratio and a longer clip. Clips render for
-// minutes: the SDK waits up to 20 min for a video (set timeoutMs, or wait: false).
+// minutes: the SDK waits up to 60 min for a video (set timeoutMs, or wait: false).
 const scene = await client.generate.video({
   prompt: 'the kite surfer lands, waves at the camera, the crowd cheers',
   inputCreationId: gen.creationId,          // first frame

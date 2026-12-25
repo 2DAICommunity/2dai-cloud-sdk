@@ -40,7 +40,7 @@ export interface GenerateNamespace {
    *  400 `INVALID_TOOL`, `REFS_REQUIRED` (every tool but `character-ref`) or `TOO_MANY_REFS` before any charge. */
   imageWithRefs(params: RefParams, opts?: SubmitOptions & { wait?: true }): Promise<GenerationResult>;
   imageWithRefs(params: RefParams, opts: SubmitOptions & { wait: false }): Promise<QueueTicket>;
-  /** Image to video (`POST /v1/generate/video`) from a first frame, on the video channel `videoModel`. Waits 20 min
+  /** Image to video (`POST /v1/generate/video`) from a first frame, on the video channel `videoModel`. Waits 60 min
    *  by default. 400 `INPUT_CREATION_REQUIRED` without a first frame, `TOO_MANY_REFS` past the engine's cap,
    *  `INVALID_DURATION` (`DurationError`) for a length the channel does not render. */
   video(params: VideoParams, opts?: SubmitOptions & { wait?: true }): Promise<GenerationResult>;
@@ -64,7 +64,7 @@ export interface GenerateNamespace {
    *  price. Works for image, ref-tool, edit and video rows; wallpaper-resize
    *  rows and raw uploads can't be re-derived and reject with a 400
    *  `ValidationError` (`REGEN_UNSUPPORTED_TOOL`, `REGEN_MISSING_PROMPT`, `REGEN_MISSING_SOURCE`); a trashed source
-   *  is 400 `CREATION_UNAVAILABLE`, another account's 404 `CREATION_NOT_FOUND`. A clip waits 20 min by default.
+   *  is 400 `CREATION_UNAVAILABLE`, another account's 404 `CREATION_NOT_FOUND`. A clip waits 60 min by default.
    *  `clientToken` works as on the other methods (servers 2.15.7+): a retry with the same token is not charged again. */
   similar(ref: CreationRef, opts?: SimilarOptions & { wait?: true }): Promise<GenerationResult>;
   similar(ref: CreationRef, opts: SimilarOptions & { wait: false }): Promise<QueueTicket>;
@@ -149,7 +149,7 @@ export function createGenerate(http: Http): GenerateNamespace {
         return Promise.reject(new ApiError('NO_CREATION_ID', 0, 'Could not resolve a creation id from the argument.'));
       }
       // The server derives the rest of the body from the stored row. The kind of the source is only known once the
-      // queue answers: a video job (it carries `videoModel`) waits 20 min.
+      // queue answers: a video job (it carries `videoModel`) waits 60 min.
       return submit(http, '/v1/generate/similar', { creationId, clientToken: opts?.clientToken, telegramUser: opts?.telegramUser }, opts, {
         videoTimeoutMs: VIDEO_WAIT_TIMEOUT_MS,
       });
@@ -167,7 +167,7 @@ export function createGenerate(http: Http): GenerateNamespace {
  *  `IDEMPOTENT_RETRY` with the first job's `queueId` (servers 2.15.7+): a waiting call follows that job, charged once,
  *  only when the caller sent its own `clientToken` — the server's own match could be another request of the caller.
  *
- *  Waiting: without `opts.timeoutMs`, `defaultTimeoutMs` (a video) or 5 min; `videoTimeoutMs` raises it once the
+ *  Waiting: without `opts.timeoutMs`, `defaultTimeoutMs` (a video) or 15 min; `videoTimeoutMs` raises it once the
  *  queue reports a clip. Every error past the submit carries the ticket's `queueId` (see `waitUntil`). */
 async function submit(
   http: Http,

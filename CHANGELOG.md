@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.9.0 (2026-12-25)
+
+More patient waits, no API change.
+
+- **Default wait deadlines raised** for the callers that set no `timeoutMs`: a video job (`generate.video`, `similar`
+  or `queue.waitFor` of a clip) now waits **60 min** (was 20), any other generation **15 min** (was 5), and
+  `studio.runs.waitFor` **60 min** (was 30). A long two-pass clip renders for 20 min and more (an Ultimate 17 s took
+  21 min), and any render may first wait up to 10 min for a free GPU: with the old deadlines a render that then
+  succeeded threw `TimeoutError` (`CLIENT_TIMEOUT`) on the client. An explicit `timeoutMs` still wins, and a
+  `TimeoutError` still never cancels the job — collect it with `queue.waitFor(queueId)`.
+
 ## 3.8.3 (2026-12-24)
 
 Small fixes, no breaking change.

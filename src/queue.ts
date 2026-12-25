@@ -14,7 +14,7 @@ export interface QueueNamespace {
   getMany(queueIds: string[], signal?: AbortSignal): Promise<QueueBatch>;
   /** Poll until the item reaches a terminal state (or the deadline). Resolves
    *  on ANY terminal status — inspect `.status`; it does not throw on failure.
-   *  Without `timeoutMs` the deadline is 5 min, 20 min for a video job. A read that fails for a moment (network,
+   *  Without `timeoutMs` the deadline is 15 min, 60 min for a video job. A read that fails for a moment (network,
    *  429, 5xx) is retried at the next tick; past the deadline it throws `TimeoutError` (with `queueId`) while the
    *  job keeps running. Scope `read`. */
   waitFor(queueId: string, opts?: WaitOptions): Promise<QueueState>;
@@ -26,11 +26,11 @@ export interface QueueNamespace {
 }
 
 /** Default deadline of a video job (`generate.video`, `similar` or `queue.waitFor` of a clip) when the caller sets no
- *  `timeoutMs`: a clip renders for minutes, long ones well past the 5 min default. */
-export const VIDEO_WAIT_TIMEOUT_MS = 1_200_000;
+ *  `timeoutMs`: a long clip renders for 20 min and more, and may first wait up to 10 min for a free GPU (3.9.0). */
+export const VIDEO_WAIT_TIMEOUT_MS = 3_600_000;
 
-/** Default deadline of any other generation. */
-const WAIT_TIMEOUT_MS = 300_000;
+/** Default deadline of any other generation: a two-pass image may first wait up to 10 min for a free GPU (3.9.0). */
+const WAIT_TIMEOUT_MS = 900_000;
 
 export function createQueue(http: Http): QueueNamespace {
   return {

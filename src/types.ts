@@ -640,7 +640,7 @@ export interface SubmitOptions {
   wait?: boolean;
   /** Poll interval in ms (default 2000). */
   intervalMs?: number;
-  /** Give-up deadline in ms (default 300000; 1200000 for a video job). A status read that fails for a moment
+  /** Give-up deadline in ms (default 900000; 3600000 for a video job, 3.9.0). A status read that fails for a moment
    *  (network, 429, 5xx) is retried until then. Past it the SDK throws `TimeoutError` with the `queueId` while the
    *  job keeps running and stays charged: collect it with `queue.waitFor`, never re-submit. */
   timeoutMs?: number;
@@ -652,7 +652,7 @@ export interface SubmitOptions {
 export interface WaitOptions {
   /** Poll interval in ms (default 2000, at least 250; a Studio run: 3000, at least 500). */
   intervalMs?: number;
-  /** Give-up deadline in ms (a generation: 5 min, 20 min for a clip; a Studio run: 30 min). */
+  /** Give-up deadline in ms (a generation: 15 min, 60 min for a clip; a Studio run: 60 min). */
   timeoutMs?: number;
   signal?: AbortSignal;
 }

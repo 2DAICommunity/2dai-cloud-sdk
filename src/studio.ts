@@ -102,7 +102,7 @@ export interface StudioNamespace {
 }
 
 /** Default deadline of `studio.runs.waitFor`: a run chains several generations, video ones included. */
-export const STUDIO_RUN_WAIT_TIMEOUT_MS = 1_800_000;
+export const STUDIO_RUN_WAIT_TIMEOUT_MS = 3_600_000;
 
 export function createStudio(http: Http): StudioNamespace {
   const wf = (id: string) => `/v1/studio/workflows/${encodeURIComponent(id)}`;
