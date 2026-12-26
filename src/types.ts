@@ -184,8 +184,8 @@ export interface AccountVideoChannel extends AccountChannelBase {
   audio: { output: boolean; reference: boolean; uses: Array<'music' | 'voice'> };
   /** Whether `aspectRatio` is honoured. */
   aspectRatios: boolean;
-  /** Frame rate of a single-pass clip (24). A preset whose second pass doubles the frames says its own rate in
-   *  `QualityPreset.outputFps` (48 on Max, Ultra and Ultimate). */
+  /** Frame rate of the engine's clips (48 on Gen8 since 2026-12-26: every preset doubles the frames). A preset that
+   *  differs says its own rate in `QualityPreset.outputFps`. */
   outputFps: number;
 }
 
@@ -197,8 +197,8 @@ export interface QualityPreset {
   id: string;
   name: string;
   description: string;
-  /** Video presets only: the frame rate its clips come out at — the engine's `outputFps` (24), or 48 on the presets
-   *  whose second pass doubles the frames (Max, Ultra, Ultimate since 2026-12-23). Absent on image presets. */
+  /** Video presets only: the frame rate its clips come out at (48 on every Gen8 preset since 2026-12-26; 48 on Max,
+   *  Ultra and Ultimate only from 2026-12-23, 24 before). Absent on image presets. */
   outputFps?: number;
   /** false when the account's tier cannot use this preset (submit would 403). */
   allowed: boolean;
@@ -616,7 +616,7 @@ export interface VideoParams {
   /** How the audio reference is used: `'music'` (soundtrack / sound design, the default) or `'voice'` (a voice
    *  sample the speaking character follows). Ignored without `audioCreationId`. */
   audioUse?: 'music' | 'voice';
-  /** @deprecated Not sent since 3.3.1: the Gen8 video engine renders at its native 24 fps. Kept so existing calls
+  /** @deprecated Not sent since 3.3.1: the preset sets the frame rate (48 fps on Gen8). Kept so existing calls
    *  compile; may be removed in a future major. */
   frameInterpolation?: boolean;
   allowNSFW?: boolean;
@@ -945,8 +945,9 @@ export interface StatsGenerations {
   };
 }
 
-/** One most-used reference with the config the studio would suggest for it. On older rows `requestedDuration` and
- *  `frameInterpolation` may hold retired values (6.5 / 7.5 s, `true`): pick the length from `me().videoDurations`. */
+/** One most-used reference with the config the studio would suggest for it. On older rows `requestedDuration` may hold
+ *  retired values (6.5 / 7.5 s): pick the length from `me().videoDurations`. `frameInterpolation` is true when the clips were
+ *  made in High FPS (set by the preset, never sent on a submit). */
 export interface TopRef {
   referenceCreationId: string;
   useCount: number;

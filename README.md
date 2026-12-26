@@ -17,11 +17,11 @@ npm install 2dai-cloud-sdk
 ## Gen8 on the default channels
 
 `generate.image` and `generate.video` run the Gen8 engines on their default channel; `me().modelLabels` names the
-engine behind each channel (today **Gen8.2**), and every rule of a channel follows that engine:
+engine behind each channel (today **Gen8.3**), and every rule of a channel follows that engine:
 
 - **Images**: up to **6** `refCreationIds` kept natively, legible text in the picture, long literal prompts honoured,
   `negativePrompt` applied at every preset.
-- **Video**: clips **with sound** at 24 fps, from a first frame (`inputCreationId`) plus up to 6 `refCreationIds`
+- **Video**: clips **with sound** at 48 fps, from a first frame (`inputCreationId`) plus up to 6 `refCreationIds`
   (characters, props, places), an optional `aspectRatio` and an optional **audio reference** (`uploads.audio()` an
   MP3, then pass its id as `audioCreationId`, `audioUse: 'music'` for a soundtrack or `'voice'` for a voice sample).
   Lengths are exact seconds (1, 5, 8, 10, 12, 15, 17, 20, opened by tier); video opens at Explorer.

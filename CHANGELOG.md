@@ -1,5 +1,15 @@
 # Changelog
 
+## 3.9.1 (2026-12-26)
+
+Docs only, no API or behaviour change.
+
+- **Every Gen8 video clip now comes out at 48 fps** (2DAI API 2.18.5: frame generation on every preset, not only on
+  `max`, `ultra` and `ultimate`). `me().channels.video.*.outputFps` and each `QualityPreset.outputFps` say 48; the README
+  and the type comments say so. Clips made before 2026-12-26 below `max` stay 24 fps.
+- `stats.top()` → `TopRef.suggestedConfig.frameInterpolation` is `true` for clips made in High FPS (set by the preset;
+  `generate.video` still never sends it).
+
 ## 3.9.0 (2026-12-25)
 
 More patient waits, no API change.
