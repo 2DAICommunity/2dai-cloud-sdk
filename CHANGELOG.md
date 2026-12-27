@@ -1,5 +1,19 @@
 # Changelog
 
+## 3.10.0 (2026-12-27)
+
+Temporary download links (server ≥ 2.18.6).
+
+- **`creations.downloadLink(ref, { watermark? })`** and **`cdn.downloadLink(cdnRef, { watermark? })`** return a
+  `DownloadLink`: an absolute `url` that needs **no header**, valid for **3 downloads within 10 minutes**, for one file
+  the key's account owns, shares or reaches as staff. Hand it to a person (a click downloads the original) or fetch it
+  from a tool that cannot send the API key. Every download re-checks the key, the account and the file; after the 3rd
+  download or the 10 minutes the link answers 410 — ask a new one. Scope `read`.
+- Watermark on by default; `watermark: false` needs the tier's `canDisableWatermark` (Holder and up), else 403
+  `WATERMARK_NOT_ALLOWED_FOR_TIER` (`TierError`). Sound files are never stamped.
+- At most 60 links an hour per key: 429 `DOWNLOAD_LINK_RATE_LIMITED` (`RateLimitError`). 404 `CREATION_NOT_FOUND` /
+  `FILE_NOT_FOUND` for a file that is not the account's (someone else's public file needs no link: `cdn.url`).
+
 ## 3.9.1 (2026-12-26)
 
 Docs only, no API or behaviour change.

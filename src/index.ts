@@ -27,6 +27,8 @@ export type {
   Creation,
   CreationPage,
   CreationRef,
+  DownloadLink,
+  DownloadLinkOptions,
   CreationActivity,
   CreationSort,
   CreationFilterOptions,

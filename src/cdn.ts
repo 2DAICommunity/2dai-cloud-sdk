@@ -6,7 +6,8 @@
 import { ApiError } from './errors';
 import { extFromContentType, extractCdnId, isAbortSignal } from './internal';
 import type { Http } from './http';
-import type { CdnAsset, CdnRef } from './types';
+import type { CdnAsset, CdnRef, DownloadLink, DownloadLinkOptions } from './types';
+import { normalizeDownloadLink } from './internal';
 
 /** Server-side resize, applied by the CDN before the bytes are sent. Nothing is
  *  decoded or re-encoded client-side, so a thumbnail costs a fraction of the
@@ -58,6 +59,9 @@ export interface CdnNamespace {
   download(ref: CdnRef, opts?: DownloadOptions): Promise<string | CdnAsset>;
   /** Fetch as a Blob (browser-friendly). */
   toBlob(ref: CdnRef, arg?: CdnFetchArg): Promise<Blob>;
+  /** A temporary link to this file, no header needed (see `DownloadLink`; same as `creations.downloadLink` from a
+   *  CDN id). Scope `read`. 404 `FILE_NOT_FOUND` when the file is not the account's. */
+  downloadLink(ref: CdnRef, opts?: DownloadLinkOptions): Promise<DownloadLink>;
   /** Fetch as a `data:<mime>;base64,...` URL (drop straight into `<img src>`). */
   toDataUrl(ref: CdnRef, arg?: CdnFetchArg): Promise<string>;
 }
@@ -122,6 +126,14 @@ export function createCdn(http: Http): CdnNamespace {
       const path = /\.[a-z0-9]{1,5}$/i.test(savePath) ? savePath : `${savePath}.${asset.ext}`;
       await fs.writeFile(path, asset.bytes);
       return path;
+    },
+
+    async downloadLink(ref, opts = {}) {
+      const raw = await http.request<any>('POST', `/v1/cdn/${encodeURIComponent(requireId(ref))}/download-link`, {
+        json: opts.watermark === undefined ? {} : { watermark: opts.watermark },
+        ...(opts.signal ? { signal: opts.signal } : {}),
+      });
+      return normalizeDownloadLink(raw, http.baseUrl);
     },
 
     async toBlob(ref, arg) {

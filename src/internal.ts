@@ -235,3 +235,17 @@ export function isAbortSignal(v: unknown): v is AbortSignal {
 // makes waitFor poll a finished job until its own deadline, then report
 // TimeoutError for something the server settled long before.
 export const TERMINAL_STATUSES = new Set(['completed', 'failed', 'cancelled', 'dismissed', 'timeout', 'expired']);
+
+/** A `POST …/download-link` answer with its absolute `url` on the client's origin. */
+export function normalizeDownloadLink(raw: any, baseUrl: string): import('./types').DownloadLink {
+  const path = typeof raw?.path === 'string' ? raw.path : '';
+  return {
+    url: path ? `${baseUrl.replace(/\/+$/, '')}${path.startsWith('/') ? path : '/' + path}` : '',
+    path,
+    expiresAt: typeof raw?.expiresAt === 'string' ? raw.expiresAt : '',
+    maxDownloads: typeof raw?.maxDownloads === 'number' ? raw.maxDownloads : 0,
+    watermark: raw?.watermark === true,
+    cdnId: typeof raw?.cdnId === 'string' ? raw.cdnId : '',
+    ...(typeof raw?.creationId === 'string' ? { creationId: raw.creationId } : {}),
+  };
+}

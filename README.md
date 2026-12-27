@@ -233,6 +233,16 @@ await client.cdn.download(gen, { maxSide: 256, savePath: './thumb' }); // compos
 `maxSide` is what you want for previews and thumbnails; `width` / `height` target
 one axis specifically and may crop.
 
+**A link for someone who has no key** (server ≥ 2.18.6): `downloadLink` returns a URL that needs no header — a person
+clicks it, or a tool that cannot send your key (an agent's web fetch) downloads it. One file, 3 downloads within 10
+minutes, then 410; every download re-checks the key, the account and the file.
+
+```ts
+const link = await client.creations.downloadLink(gen.creationId);           // { url, expiresAt, maxDownloads: 3, … }
+const clean = await client.creations.downloadLink(id, { watermark: false }); // Holder+ (else TierError)
+const byCdn = await client.cdn.downloadLink(gen);                            // from a CDN id / result
+```
+
 A download is a read: the SDK retries it by itself on a 429 / 5xx (`maxRetries`, default 2), waiting the server's
 `Retry-After` (capped at 15 s). That covers the CDN's two transient 503s: a busy file store (`MEMORY_BUSY`, about
 30 s) and a watermark that could not be applied this time (`WATERMARK_BUSY` since 3.8.3: the body reads « Video

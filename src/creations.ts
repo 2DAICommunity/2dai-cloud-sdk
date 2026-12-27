@@ -3,7 +3,7 @@
 // unpublish, like, reorder, batch, NSFW tooling).
 
 import { ApiError } from './errors';
-import { extractCreationId, flagParam, normalizeCreation } from './internal';
+import { extractCreationId, flagParam, normalizeCreation, normalizeDownloadLink } from './internal';
 import type { Http } from './http';
 import type {
   BatchAction,
@@ -12,6 +12,8 @@ import type {
   CreationFilterOptions,
   CreationPage,
   CreationRef,
+  DownloadLink,
+  DownloadLinkOptions,
   FeedOptions,
   FeedPage,
   LikeResult,
@@ -43,6 +45,11 @@ export interface CreationsNamespace {
   feed(opts?: FeedOptions): Promise<FeedPage>;
   /** Fetch a single creation you own (404 `CREATION_NOT_FOUND` otherwise). Scope `read`. */
   get(ref: CreationRef, signal?: AbortSignal): Promise<Creation>;
+  /** A temporary link to the creation's file (no header needed, 3 downloads, 10 minutes — see `DownloadLink`): the
+   *  way to hand an original to a person or to a tool that cannot send the API key. Scope `read`. Refusals: 404
+   *  `CREATION_NOT_FOUND` (not yours, or no file), 403 `WATERMARK_NOT_ALLOWED_FOR_TIER`, 429
+   *  `DOWNLOAD_LINK_RATE_LIMITED` (60 links an hour per key). */
+  downloadLink(ref: CreationRef, opts?: DownloadLinkOptions): Promise<DownloadLink>;
   /** Byte-identical duplicate of a creation (images only). The copy gets its
    *  own CDN file, inherits the original's description/tags/moderation verdict
    *  (same bytes — nothing is re-scored), and lands private in the SAME
@@ -173,6 +180,14 @@ export function createCreations(http: Http): CreationsNamespace {
     async get(ref: CreationRef, signal?: AbortSignal): Promise<Creation> {
       const raw = await http.request<{ creation: any }>('GET', `/v1/creations/${enc(ref)}`, { signal });
       return normalizeCreation(raw.creation, http.baseUrl);
+    },
+
+    async downloadLink(ref: CreationRef, opts: DownloadLinkOptions = {}): Promise<DownloadLink> {
+      const raw = await http.request<any>('POST', `/v1/creations/${enc(ref)}/download-link`, {
+        json: opts.watermark === undefined ? {} : { watermark: opts.watermark },
+        ...(opts.signal ? { signal: opts.signal } : {}),
+      });
+      return normalizeDownloadLink(raw, http.baseUrl);
     },
 
     async clone(ref: CreationRef, signal?: AbortSignal): Promise<Creation> {

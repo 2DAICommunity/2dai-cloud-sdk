@@ -427,6 +427,31 @@ export type FolderGroupListArg = AbortSignal | FolderGroupListOptions;
 /** A creation id, or any object carrying one (Creation / QueueState / result). */
 export type CreationRef = string | { creationId?: string };
 
+/** A temporary download link (server ≥ 2.18.6): `url` needs NO header — hand it to a person (a click downloads the
+ *  file) or fetch it from any tool. One file, `maxDownloads` downloads (3) until `expiresAt` (10 minutes); every
+ *  download re-checks the key, the account and the file. Only for files the key's account owns, shares or reaches as
+ *  staff. Then 410 (used up or expired): ask a new one. */
+export interface DownloadLink {
+  /** Absolute link on the client's `baseUrl`. */
+  url: string;
+  /** The same, relative to the API origin (`/cdn/dl/<token>`). */
+  path: string;
+  /** ISO time after which the link answers 410. */
+  expiresAt: string;
+  maxDownloads: number;
+  /** The 2DAI watermark is stamped on the bytes (audio never is). */
+  watermark: boolean;
+  cdnId: string;
+  creationId?: string;
+}
+
+export interface DownloadLinkOptions {
+  /** Stamp the 2DAI watermark (default true). `false` needs the tier's `canDisableWatermark` (Holder and up):
+   *  below it, 403 `WATERMARK_NOT_ALLOWED_FOR_TIER` (`TierError`). Ignored for sound files. */
+  watermark?: boolean;
+  signal?: AbortSignal;
+}
+
 /** Move destination: a folder id, or `null` / `'root'` to detach to the drive root. */
 export type MoveTarget = string | null;
 
